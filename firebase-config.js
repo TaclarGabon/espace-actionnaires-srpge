@@ -1,10 +1,8 @@
-// Configuration Firebase à compléter lors de l'activation de la base réelle.
-// Ce fichier n'est pas encore utilisé par la démonstration V1.1.
 const firebaseConfig = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyBPkdDSMSEG5gkx5ZdxlQfvLDNr5AVOCUU",
+  authDomain: "srpge-actionnaires.firebaseapp.com",
+  projectId: "srpge-actionnaires",
+  storageBucket: "srpge-actionnaires.firebasestorage.app",
+  messagingSenderId: "515589931184",
+  appId: "1:515589931184:web:9c5547f099eff67ed03b75"
 };
