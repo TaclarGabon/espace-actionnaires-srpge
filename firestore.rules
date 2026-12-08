@@ -1,9 +1,129 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /srpge_users/{userId} {
-      allow create: if request.auth != null && request.auth.uid == userId;
-      allow read, update, delete: if request.auth != null && request.auth.uid == userId;
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function own(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function admin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function text(value, maxLength) {
+      return value is string && value.size() <= maxLength;
+    }
+
+    function requiredText(value, maxLength) {
+      return text(value, maxLength) && value.size() > 0;
+    }
+
+    function validProfile(p) {
+      return p is map
+        && p.keys().hasOnly(['firstname', 'lastname', 'fullname', 'birth', 'address',
+                             'city', 'country', 'phone', 'email'])
+        && requiredText(p.firstname, 255) && requiredText(p.lastname, 255)
+        && requiredText(p.fullname, 255) && requiredText(p.address, 500)
+        && requiredText(p.city, 255) && requiredText(p.country, 255)
+        && requiredText(p.phone, 255) && requiredText(p.email, 255)
+        && p.birth is string && p.birth.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}');
+    }
+
+    function validDossier(d) {
+      return d.keys().hasOnly(['uid', 'version', 'profile', 'type', 'branch', 'qty',
+                               'paid', 'paymode', 'entered', 'proof', 'payment',
+                               'status', 'docOK', 'payOK', 'reason', 'confirmation',
+                               'sentAt', 'official'])
+        && requiredText(d.uid, 128) && d.version is int && d.version > 0
+        && validProfile(d.profile) && d.type in ['old', 'new']
+        && d.branch in ['', 'SRPGE – Capital social', 'G10 Village', 'G10 BTP',
+                        'G10 Transport', 'G10 Automobile', 'G10 Multiservices',
+                        'G10 Solutions technologiques', 'G10 Matériel informatique',
+                        'G10 Travaux Publics', 'Village Agricole', 'Autre']
+        && d.qty is int && d.qty >= 0 && d.qty <= 100000000
+        && d.paid is int && d.paid >= 0 && d.paid <= 10000000000000
+        && d.paymode in ['', 'total', 'other'] && text(d.entered, 32)
+        && d.proof is map && d.proof.size() <= 10
+        && d.payment is map && d.payment.size() <= 10
+        && d.official is map && d.official.size() <= 10
+        && d.docOK is bool && d.payOK is bool && (!d.docOK || d.proof.size() > 0)
+        && text(d.reason, 2000)
+        && validStatus(d);
+    }
+
+    function submitted(d) {
+      return d.branch != '' && d.qty > 0 && d.payment.size() > 0
+        && d.paid > 0 && d.paid <= d.qty * 100000 && d.entered != ''
+        && (d.paymode == 'other' || (d.paymode == 'total' && d.paid == d.qty * 100000));
+    }
+
+    function validStatus(d) {
+      return (d.status == 'Annulé' && noReview(d))
+        || (d.status == 'Brouillon' && noReview(d))
+        || (d.status == 'À corriger' && d.confirmation == 'partial'
+            && d.reason != '' && d.sentAt == null && d.official.size() == 0)
+        || (d.status == 'Transmis' && submitted(d)
+            && d.confirmation == null && d.reason == '' && d.sentAt == null && d.official.size() == 0)
+        || (d.status in ['Validé', 'Documents officiels envoyés'] && submitted(d)
+            && d.confirmation == 'total' && d.docOK && d.payOK && d.reason == ''
+            && (d.status == 'Validé'
+                ? d.sentAt == null && d.official.size() == 0
+                : requiredText(d.sentAt, 30) && d.official.size() > 0));
+    }
+
+    function noReview(d) {
+      return !d.docOK && !d.payOK && d.confirmation == null
+        && d.reason == '' && d.sentAt == null && d.official.size() == 0;
+    }
+
+    function ownerEdit(before, after) {
+      return own(before.uid) && after.profile.email == request.auth.token.email
+        && ((before.status in ['Brouillon', 'À corriger']
+             && !after.docOK && !after.payOK
+             && (after.status == 'Transmis'
+                 || (before.status == 'Brouillon' && after.status == 'Brouillon')
+                 || (before.status == 'À corriger' && after.status == 'À corriger'
+                     && before.reason == after.reason)))
+            || (before.status in ['Brouillon', 'Transmis', 'À corriger']
+                && !before.docOK && !before.payOK && after.status == 'Annulé'
+                && after.diff(before).affectedKeys().hasOnly(['status', 'confirmation', 'reason', 'version'])));
+    }
+
+    function adminEdit(before, after) {
+      return admin() && before.status in ['Transmis', 'À corriger', 'Validé', 'Documents officiels envoyés']
+        && after.status != 'Brouillon'
+        && (before.status != 'À corriger' || after.status in ['À corriger', 'Annulé'])
+        && after.diff(before).affectedKeys().hasOnly(
+             ['version', 'status', 'docOK', 'payOK', 'reason', 'confirmation', 'sentAt', 'official']);
+    }
+
+    match /admins/{uid} {
+      allow get: if own(uid);
+    }
+
+    match /srpge_users/{uid} {
+      allow get: if own(uid);
+      allow create, update: if own(uid) && validProfile(request.resource.data)
+        && request.resource.data.email == request.auth.token.email;
+    }
+
+    match /dossiers/{id} {
+      allow get: if signedIn() && (resource == null || own(resource.data.uid)
+        || (admin() && resource.data.status != 'Brouillon'));
+      allow list: if own(resource.data.uid) || (admin() && resource.data.status != 'Brouillon');
+
+      allow create: if own(request.resource.data.uid) && validDossier(request.resource.data)
+        && request.resource.data.profile.email == request.auth.token.email
+        && request.resource.data.version == 1
+        && request.resource.data.status in ['Brouillon', 'Transmis'] && noReview(request.resource.data);
+
+      allow update: if validDossier(request.resource.data)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.version == resource.data.version + 1
+        && (ownerEdit(resource.data, request.resource.data) || adminEdit(resource.data, request.resource.data));
     }
   }
 }

@@ -1,0 +1,140 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+import {
+  initializeAuth, browserSessionPersistence, connectAuthEmulator,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import {
+  getFirestore, connectFirestoreEmulator, doc, collection, query, where,
+  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, runTransaction
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import {
+  getStorage, connectStorageEmulator, ref, uploadBytes, getBlob
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-storage.js';
+import { firebaseConfig } from './firebase-config.js';
+
+const adminPage = document.documentElement.dataset.role === 'admin';
+const emulator = ['localhost', '127.0.0.1'].includes(location.hostname)
+  && new URLSearchParams(location.search).has('emulators');
+const app = initializeApp(emulator ? {
+  ...firebaseConfig, projectId: 'demo-srpge', storageBucket: 'demo-srpge.appspot.com'
+} : firebaseConfig, adminPage ? 'administration' : 'actionnaire');
+export const auth = initializeAuth(app, { persistence: browserSessionPersistence });
+const db = getFirestore(app);
+const storage = getStorage(app);
+if (emulator) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  connectStorageEmulator(storage, '127.0.0.1', 9199);
+}
+
+export { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged };
+const users = uid => doc(db, 'srpge_users', uid);
+const dossiers = collection(db, 'dossiers');
+const dossiersFor = uid => query(dossiers, adminPage
+  ? where('status', '!=', 'Brouillon')
+  : where('uid', '==', uid));
+
+export const watchAdmin = (uid, next, error) =>
+  onSnapshot(doc(db, 'admins', uid), { includeMetadataChanges: true }, snapshot => {
+    if (!snapshot.metadata.fromCache) next(snapshot.exists());
+  }, error);
+export const loadProfile = async uid => (await getDocFromServer(users(uid))).data();
+export const saveProfileData = (uid, profile) => setDoc(users(uid), profile);
+
+const toRecords = snapshot => snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+export const watchRecords = (uid, next, error) =>
+  onSnapshot(dossiersFor(uid), snapshot => next(toRecords(snapshot)), error);
+export const loadRecords = async uid => toRecords(await getDocsFromServer(dossiersFor(uid)));
+
+export const FILE_LIMIT = 10_000_000;
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+async function prepareFile(file) {
+  if (!file.size || !['application/pdf', ...imageTypes].includes(file.type)) {
+    throw Error('Format non accepté : ' + file.name + '. Utilisez PDF, JPEG, PNG ou WebP.');
+  }
+  let output = file;
+  if (imageTypes.includes(file.type) && file.size > 1_000_000) {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 3200 / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const compressed = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (compressed && compressed.size < file.size) {
+        output = new File([compressed], file.name.replace(/\.[^.]+$/, '') + '.jpg', {
+          type: 'image/jpeg'
+        });
+      }
+    } finally {
+      bitmap.close();
+    }
+  }
+  if (output.size > FILE_LIMIT) throw Error('La pièce dépasse 10 Mo : ' + file.name);
+  return output;
+}
+
+const fileRef = (uid, dossierId, category, fileId) =>
+  ref(storage, `dossiers/${uid}/${dossierId}/${category}/${fileId}`);
+
+export function downloadAttachment(file) {
+  return getBlob(fileRef(file.uid, file.dossierId, file.category, file.id), FILE_LIMIT);
+}
+
+export async function saveRecord(uid, record, previous) {
+  const pointer = previous ? doc(dossiers, previous.id) : doc(dossiers);
+  const owner = previous?.uid ?? uid;
+  const { id, ...data } = record;
+  data.uid = owner;
+  data.version = (previous?.version ?? 0) + 1;
+
+  const uploads = [];
+  for (const category of ['proof', 'payment', 'official']) {
+    const files = data[category];
+    if (files.length > 10) throw Error('Ajoutez au maximum 10 pièces par catégorie.');
+    data[category] = {};
+    for (const item of files) {
+      if (!(item instanceof File)) {
+        data[category][item.id] = item.name;
+        continue;
+      }
+      const file = await prepareFile(item);
+      const fileId = crypto.randomUUID();
+      data[category][fileId] = file.name.slice(0, 255);
+      uploads.push({ pointer: fileRef(owner, pointer.id, category, fileId), file });
+    }
+  }
+
+  for (const upload of uploads) {
+    if (auth.currentUser?.uid !== uid) throw Error('La session a changé.');
+    await uploadBytes(upload.pointer, upload.file, { contentType: upload.file.type });
+  }
+
+  await runTransaction(db, async transaction => {
+    if (auth.currentUser?.uid !== uid) throw Error('La session a changé.');
+    const current = await transaction.get(pointer);
+    if ((current.data()?.version ?? 0) !== (previous?.version ?? 0)) {
+      throw Error('Le dossier a été modifié. Rouvrez-le pour consulter sa dernière version.');
+    }
+    transaction.set(pointer, data);
+    if (!adminPage && record.status !== 'Annulé') {
+      transaction.set(users(uid), data.profile);
+    }
+  });
+  return decodeRecord({ ...data, id: pointer.id });
+}
+
+export function decodeRecord(record) {
+  const result = { ...record };
+  for (const category of ['proof', 'payment', 'official']) {
+    result[category] = Object.entries(record[category]).map(([id, name]) => ({
+      uid: record.uid, dossierId: record.id, category, id, name
+    }));
+  }
+  return result;
+}

@@ -1,0 +1,41 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function own(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function admin() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid));
+    }
+
+    function dossier(id) {
+      return firestore.get(/databases/(default)/documents/dossiers/$(id)).data;
+    }
+
+    function editableDossier(uid, id) {
+      return !firestore.exists(/databases/(default)/documents/dossiers/$(id))
+        || (dossier(id).uid == uid && dossier(id).status in ['Brouillon', 'À corriger']);
+    }
+
+    function validFile(fileId) {
+      return fileId.matches('[0-9a-f-]{36}')
+        && request.resource.size > 0 && request.resource.size <= 10000000
+        && request.resource.contentType.matches('application/pdf|image/(jpeg|png|webp)');
+    }
+
+    match /dossiers/{uid}/{id}/{category}/{fileId} {
+      allow create: if resource == null && validFile(fileId) && (
+        (category in ['proof', 'payment'] && own(uid) && id.matches('[0-9A-Za-z]{20}')
+            && editableDossier(uid, id))
+        || (category == 'official' && admin() && dossier(id).uid == uid
+            && dossier(id).confirmation == 'total')
+      );
+
+      allow get: if request.auth != null && category in ['proof', 'payment', 'official']
+        && dossier(id).uid == uid && fileId in dossier(id)[category]
+        && (own(uid) || (dossier(id).status != 'Brouillon' && admin()));
+    }
+  }
+}
