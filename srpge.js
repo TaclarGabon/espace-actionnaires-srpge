@@ -399,9 +399,10 @@ async function exportRegister(){
  try{
   const [profiles,raw,events]=await Promise.all([loadProfiles(),loadRecords(uid),loadAdminEvents()]);
   if(activeUid!==uid)return;
-  const rows=raw.map(decodeRecord).filter(r=>!['Brouillon','Annulé'].includes(r.status)).sort((a,b)=>comparePeople(a,b)||a.branch.localeCompare(b.branch,'fr')||a.id.localeCompare(b.id));
+  const rows=raw.map(decodeRecord).filter(r=>!['Brouillon','Annulé'].includes(r.status));
   const peopleByUid=new Map(rows.map(r=>[r.uid,r.profile]));
   for(const p of profiles)peopleByUid.set(p.id,p);
+  rows.sort((a,b)=>comparePeople({uid:a.uid,profile:peopleByUid.get(a.uid)},{uid:b.uid,profile:peopleByUid.get(b.uid)})||a.branch.localeCompare(b.branch,'fr')||a.id.localeCompare(b.id));
   const people=[...peopleByUid].map(([uid,profile])=>({uid,profile})).sort(comparePeople);
   const personRows=people.map(({uid,profile:p})=>{const t=subscriptionSummary(rows.filter(r=>r.uid===uid));return [p.lastname,p.firstname,p.address,p.city,p.country,p.phone,p.email,t.count,t.qty,t.qty*100000,t.declared,t.confirmed,t.count===0?'Profil enregistré — aucune souscription active':t.confirmed>0?'Paiement confirmé (total ou partiel)':'En attente de confirmation bancaire'];});
   const subRows=rows.map(r=>{const a=auditSummary(events,r.id);return [r.profile.fullname,r.profile.email,r.branch,r.qty,r.qty*100000,r.paid,r.payOK?r.paid:0,status(r),r.reason||'',r.confirmation||'',r.docOK?'Oui':'Non',r.payOK?'Oui':'Non',r.sentAt?new Date(r.sentAt).toLocaleString('fr-FR'):'',r.confirmation==='total'?(a.validation?.actorName||'Non enregistré'):'',r.sentAt?(a.envoi?.actorName||'Non enregistré'):''];});
