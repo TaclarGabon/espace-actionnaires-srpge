@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, query, where,
-  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, updateDoc, runTransaction, serverTimestamp
+  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, updateDoc, writeBatch, runTransaction, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {
   getStorage, connectStorageEmulator, ref, uploadBytes, getBlob
@@ -39,7 +39,24 @@ export const watchAdmin = (uid, next, error) =>
     if (!snapshot.metadata.fromCache) next(snapshot.exists() ? snapshot.data() : null);
   }, error);
 export const loadProfile = async uid => (await getDocFromServer(users(uid))).data();
-export const saveProfileData = (uid, profile) => setDoc(users(uid), profile);
+const identityRef = uid => doc(db, 'srpge_identity', uid);
+export const loadIdentity = async uid => (await getDocFromServer(identityRef(uid))).data() || null;
+export async function saveProfileData(uid, profile, identity) {
+ if(auth.currentUser?.uid!==uid||adminPage)throw Error('Session non autorisée.');
+ const batch=writeBatch(db);batch.set(users(uid),profile);
+ batch.set(identityRef(uid),{type:identity.type,number:identity.number});
+ await batch.commit();
+}
+export async function deleteDraft(uid,record){
+ if(adminPage||auth.currentUser?.uid!==uid||!record?.id)throw Error('Session non autorisée.');
+ const pointer=doc(dossiers,record.id);
+ await runTransaction(db,async tx=>{
+  if(auth.currentUser?.uid!==uid)throw Error('Session modifiée.');
+  const current=await tx.get(pointer),data=current.data();
+  if(!data||data.uid!==uid||data.status!=='Brouillon'||data.version!==record.version)throw Error('Le dossier a changé ou a déjà été transmis. Actualisez la page.');
+  tx.delete(pointer);
+ });
+}
 
 const toRecords = snapshot => snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
 export const watchRecords = (uid, next, error) =>

@@ -1,6 +1,6 @@
 import {
  auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged,
- watchActivity, openActivity, touchActivity, watchAdmin, loadProfile, saveProfileData, watchRecords, loadRecords, decodeRecord, saveRecord,
+ watchActivity, openActivity, touchActivity, watchAdmin, loadProfile, loadIdentity, saveProfileData, deleteDraft, watchRecords, loadRecords, decodeRecord, saveRecord,
  downloadAttachment, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
 } from './firebase-service.js';
 
@@ -89,7 +89,9 @@ function shareRecord(r,expanded,editable){const d=accordion('');d.className='sub
  for(const [label,value] of [['Date de souscription',displayDate(r.subscriptionDate)],['Montant déclaré payé',money(r.paid)],['Paiement confirmé',money(confirmed)],['Reste sur montants confirmés',money(Math.max(0,total-confirmed))]]){const cell=el('div','');cell.append(el('span',label),el('strong',value));grid.append(cell);}detail.append(grid);
  if(total>0&&r.status!=='Annulé'){const ratio=Math.max(0,Math.min(100,100*confirmed/total));const progress=el('div',''),fill=el('i','');progress.className='progress';fill.style.width=ratio+'%';progress.append(fill);const note=el('p',Math.round(ratio)+' % du montant souscrit confirmé par l’administration.');note.className='note';detail.append(progress,note);}
  if(r.reason){const note=el('p','Message Administration : '+r.reason);note.className='notice';detail.append(note);}
- if(editable){const body=el('div','');body.className='record-body';recap(body,r);if(['Brouillon','À corriger'].includes(r.status)||r.confirmation==='partial')body.append(btn('Modifier / compléter',()=>edit(r)));if(['Brouillon','Transmis','À corriger'].includes(r.status)&&!r.docOK&&!r.payOK)body.append(btn('Annuler ma déclaration',()=>removeRecord(r)));body.append(statusBox(r));if(r.sentAt)body.append(attestCard(r));detail.append(body);}
+ if(editable){const body=el('div','');body.className='record-body';recap(body,r);if(['Brouillon','À corriger'].includes(r.status)||r.confirmation==='partial')body.append(btn('Modifier / compléter',()=>edit(r)));if(r.status==='Brouillon')body.append(btn('Supprimer ce brouillon',()=>removeDraft(r)));
+ else if(['Transmis','À corriger'].includes(r.status)&&!r.docOK&&!r.payOK)body.append(btn('Annuler ma déclaration',()=>removeRecord(r)));
+ else if(!['Annulé','Brouillon'].includes(r.status))body.append(el('small','Pour rectifier ou annuler un dossier déjà contrôlé, contactez l’administration.'));body.append(statusBox(r));if(r.sentAt)body.append(attestCard(r));detail.append(body);}
  d.append(detail);return d;}
 function compareSubscriptionDate(a,b){
  const date=r=>typeof r.subscriptionDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.subscriptionDate)?r.subscriptionDate:'';
@@ -129,16 +131,23 @@ function clearSession() {
   $(id).replaceChildren();
  }
  for (const key of profileFields) $(key).value = '';
+ savedIdentity=null;if(!ADMIN){$('identity-type').value='';$('identity-number').value='';updateIdentityLabel();}
  $('subform').reset();
  $('welcome').textContent = '';
  refreshProfileBadge();
 }
 
+let savedIdentity=null;
+function identityLabel(type){return type==='passport'?'Numéro de passeport':type==='cni'?'Numéro de la carte nationale d’identité':'Numéro de la pièce d’identité';}
+function validIdentity(value){return !!value&&['passport','cni'].includes(value.type)&&typeof value.number==='string'&&value.number.length>=1&&value.number.length<=64&&value.number.trim()===value.number&&!/[\x00-\x1f\x7f]/.test(value.number);}
+function identityFromForm(){return {type:$('identity-type').value,number:$('identity-number').value.trim()};}
+function updateIdentityLabel(){if(ADMIN)return;const type=$('identity-type').value;$('identity-number-label').textContent=identityLabel(type);$('identity-number').disabled=!type;$('identity-number').required=!!type;}
+if(!ADMIN){$('identity-type').addEventListener('change',()=>{$('identity-number').value='';updateIdentityLabel();refreshProfileBadge();});$('identity-number').addEventListener('input',refreshProfileBadge);}
 const profileFields = ['firstname','lastname','birth','address','city','country','phone','email','fullname'];
 const profileNav = !ADMIN ? document.querySelector('#app nav button[data-page="profile"]') : null;
 function refreshProfileBadge(){
  if(!profileNav)return;
- const complete=!!savedProfile && validProfile(savedProfile) && profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k]);
+ const currentIdentity=identityFromForm();const complete=!!savedProfile && validProfile(savedProfile) && profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k]) && validIdentity(savedIdentity) && currentIdentity.type===savedIdentity.type && currentIdentity.number===savedIdentity.number;
  profileNav.classList.toggle('profile-complete',complete);profileNav.title=complete?'Dossier personnel complet':'Dossier personnel à compléter';profileNav.setAttribute('aria-label',complete?'Compléter mon dossier — complet':'Compléter mon dossier');
 }
 for(const key of profileFields.filter(k=>k!=='fullname'))$(key).addEventListener('input',refreshProfileBadge);
@@ -192,11 +201,11 @@ onAuthStateChanged(auth, async user => {
   return;
  }
  try {
-  const saved = await loadProfile(user.uid);
+  const [saved,identity] = await Promise.all([loadProfile(user.uid),loadIdentity(user.uid)]);
   if (session !== current) return;
   for (const key of profileFields) $(key).value = saved?.[key] || '';
   $('email').value = user.email;
-  savedProfile=saved||null; refreshProfileBadge();
+  savedProfile=saved||null;savedIdentity=identity;$('identity-type').value=identity?.type||'';$('identity-number').value=identity?.number||'';updateIdentityLabel();refreshProfileBadge();
   $('welcome').textContent = saved?.fullname ? 'Bienvenue, ' + saved.fullname : 'Bienvenue';
   activate();
  } catch (error) {
@@ -228,14 +237,15 @@ $('loginform').onsubmit = async event => {
 };
 
 async function saveProfile() {
- const data = profile();
+ const data = profile(),identity=identityFromForm();
  if (!validProfile(data)) return alert('Complétez toutes les coordonnées.');
+ if(!validIdentity(identity))return alert('Choisissez Passeport ou Carte nationale d’identité et renseignez le numéro. Pour la recette, utilisez un numéro fictif.');
  if (!activeUid || saving) return;
  const uid = activeUid;
  saving = true;
  try {
-  await saveProfileData(uid, data);
-  if (activeUid === uid) {savedProfile=data; refreshProfileBadge(); shareIdentity(); $('share-profile-saved').hidden=false;}
+  await saveProfileData(uid, data, identity);
+  if (activeUid === uid) {savedProfile=data;savedIdentity=identity;refreshProfileBadge(); shareIdentity(); $('share-profile-saved').hidden=false;}
  } catch (error) {
   alert('Enregistrement impossible : ' + error.message);
  } finally {
@@ -353,6 +363,15 @@ function edit(record) {
  restore('payment',record.payment);
  toggle();
 }
+async function removeDraft(record){
+ if(ADMIN||saving||!activeUid||record.status!=='Brouillon')return;
+ if(!confirm('Supprimer ce brouillon non transmis ? Cette opération ne peut pas être annulée. Vous pourrez créer une nouvelle souscription.'))return;
+ const uid=activeUid;saving=true;
+ try{await deleteDraft(uid,record);if(activeUid!==uid)return;records=records.filter(r=>r.id!==record.id);expandedOwn.delete(record.id);
+  if(editing?.id===record.id){editing=pending=null;started=false;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());toggle();show('list');}
+  render();
+ }catch(error){alert('Suppression impossible : '+error.message);}finally{saving=false;}
+}
 function accordion(title){let d=document.createElement('details');d.append(el('summary',title));return d}function removeRecord(record) {
  if(saving || document.getElementById('cancel-confirmation'))return;
  const dialog=document.createElement('dialog');
@@ -447,6 +466,15 @@ function syncConsultations(){if(!ADMIN||!activeUid||!sessionActivity)return;cons
 async function finishActivity(){clearInterval(activityTimer);const ids=[sessionActivity,...[...consultations.values()].map(x=>x.id)].filter(Boolean);consultations.clear();sessionActivity=null;await Promise.race([Promise.allSettled(ids.map(id=>touchActivity(id,true))),new Promise(resolve=>setTimeout(resolve,2000))]);}
 
 function consoleTable(headers,rows){const wrap=ui('div','tablewrap'),table=el('table',''),head=el('thead',''),tr=el('tr','');for(const h of headers)tr.append(el('th',h));head.append(tr);const body=el('tbody','');for(const row of rows){const line=el('tr','');for(const v of row)line.append(el('td',String(v??'')));body.append(line);}table.append(head,body);wrap.append(table);return wrap;}
+function identityViewer(uid){
+ const box=el('div','');box.className='demo-note';const result=el('p','Pièce d’identité : non consultée.');
+ const button=btn('Consulter la pièce d’identité',async()=>{
+  if(button.dataset.visible==='yes'){result.textContent='Pièce d’identité : masquée.';button.dataset.visible='no';button.textContent='Consulter la pièce d’identité';return;}
+  const sessionUid=activeUid;button.disabled=true;
+  try{const id=await loadIdentity(uid);if(!box.isConnected||activeUid!==sessionUid)return;result.textContent=validIdentity(id)?identityLabel(id.type)+' : '+id.number:'Pièce d’identité non renseignée.';button.dataset.visible='yes';button.textContent='Masquer le numéro';}
+  catch(e){if(box.isConnected&&activeUid===sessionUid)result.textContent='Consultation indisponible.';}finally{button.disabled=false;}
+ });box.append(result,button);return box;
+}
 function showAdminIdentity(){if(!ADMIN)return;$('admin-identity').textContent=adminName;$('admin-avatar').textContent=adminName.split(/[ .@]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('');}
 function auditSummary(events,id){
  const sorted=events.filter(e=>e.dossierId===id).sort((a,b)=>b.version-a.version);
@@ -489,7 +517,7 @@ function render(){
  let stats=[['Profils enregistrés',new Set([...allProfiles.map(p=>p.id),...records.map(r=>r.uid)]).size],['Actionnaires actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
  for(let [label,v] of stats){let tile=el('div','');tile.className='stat-tile';tile.append(el('small',label),el('strong',v));$('stats').append(tile)}
  let own=records.filter(r=>r.uid===activeUid).sort(compareSubscriptionDate);if(!ADMIN){renderShareDashboard(own);renderOwnSummary(own);}if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
- for(const r of own){if(ADMIN)break;const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;$('items').append(d);}if(!ADMIN){$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){$('officialDocs').append(el('h3',r.branch),attestCard(r))}$('reviews').replaceChildren();$('stats').replaceChildren();return;}
+ for(const r of own.filter(r=>r.status!=='Annulé')){if(ADMIN)break;const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;$('items').append(d);}if(!ADMIN){const cancelled=own.filter(r=>r.status==='Annulé');if(cancelled.length){const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.className='sub';for(const r of cancelled){const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;archive.append(d);}$('items').append(archive);}$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){$('officialDocs').append(el('h3',r.branch),attestCard(r))}$('reviews').replaceChildren();$('stats').replaceChildren();return;}
  const submitted=records.filter(r=>r.status!=='Brouillon');
  const groups=new Map();
  for(const r of submitted){if(!groups.has(r.uid))groups.set(r.uid,{uid:r.uid,profile:r.profile,rows:[]});groups.get(r.uid).rows.push(r);}
@@ -504,6 +532,7 @@ function render(){
  const rs=adminTab==='registered'?[]:visible.filter(r=>r.status!=='Annulé'),cancelled=adminTab==='registered'?[]:visible.filter(r=>r.status==='Annulé');
  const group=accordion('');const top=group.querySelector('summary'),sm=ui('div','summary-main'),se=ui('div','summary-end'),vt=subscriptionSummary(visible);sm.append(el('b',pr.fullname),el('small',visible.length+' dossier(s) dans cette rubrique'));se.append(document.createTextNode(vt.qty+' action(s) actives'),el('br',''),ui('span','smalltext',money(vt.qty*100000)));top.append(sm,se);group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey);syncConsultations();}};
  for(const k of ['birth','address','city','country','phone','email'])group.append(el('p',({birth:'Naissance',address:'Adresse',city:'Ville',country:'Pays',phone:'Téléphone',email:'E-mail'})[k]+' : '+pr[k]));
+ group.append(identityViewer(groupKey));
  const totals=subscriptionSummary(visible),info=ui('div','totals');for(const [label,val] of [['Souscriptions actives affichées',totals.count],['Montant souscrit',money(totals.qty*100000)],['Paiements confirmés',money(totals.confirmed)]]){const x=el('div','');x.append(el('span',label),el('b',String(val)));info.append(x);}
  const groupBody=ui('div','details-body');for(const child of [...group.children].slice(1))groupBody.append(child);groupBody.append(info);group.append(groupBody);
  for(let r of rs){let a=accordion('');a.className='record';const top=a.querySelector('summary'),sm=ui('div','summary-main'),st=consoleStages.find(x=>x.id===consoleStageKey(r)),pill=ui('span','pill',st.label);pill.style.setProperty('--c',st.c);pill.style.setProperty('--tint',st.t);sm.append(el('b',r.branch),el('small',displayDate(r.subscriptionDate)+' · '+fmt(r.qty)+' action(s) · '+money(r.qty*100000)));top.append(sm,pill);a._record=r.id;a.open=expandedSubs.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedSubs.add(r.id);else expandedSubs.delete(r.id);syncConsultations();}};recap(a,r);a.append(paymentDetail(r),statusBox(r),auditBlock(r));

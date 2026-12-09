@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
-import {doc,setDoc,getDoc,getDocs,collection,query,where,writeBatch,serverTimestamp,Timestamp} from 'firebase/firestore';
+import {doc,setDoc,getDoc,getDocs,collection,query,where,writeBatch,deleteDoc,serverTimestamp,Timestamp} from 'firebase/firestore';
 import {readFileSync} from 'node:fs';
 const env=await initializeTestEnvironment({projectId:'demo-srpge',firestore:{rules:readFileSync('firestore.rules','utf8')}});
 try {
@@ -70,6 +70,29 @@ try {
  await assertFails(setDoc(act(adm,'session'),{endedAt:null,lastSeenAt:serverTimestamp()},{merge:true}));
  await assertSucceeds(setDoc(act(adm,'visit'),{...activity,kind:'consultation',dossierId:'dossier1'}));
  await assertFails(setDoc(act(adm,'missing'),{...activity,kind:'consultation',dossierId:'missing'}));
+ const identity=(db,uid='owner')=>doc(db,'srpge_identity',uid);
+ await assertSucceeds(setDoc(identity(a),{type:'passport',number:'TEST-P001'}));
+ await assertSucceeds(getDoc(identity(a)));
+ await assertSucceeds(getDoc(identity(adm)));
+ await assertFails(getDoc(identity(b)));
+ await assertFails(getDocs(collection(adm,'srpge_identity')));
+ await assertFails(setDoc(identity(adm),{type:'cni',number:'FAUX'}));
+ await assertFails(setDoc(identity(b),{type:'cni',number:'FAUX'}));
+ await assertFails(setDoc(identity(a),{type:'resident',number:'TEST'}));
+ await assertFails(setDoc(identity(a),{type:'passport',number:''}));
+ await assertFails(setDoc(identity(a),{type:'passport',number:'  TEST  '}));
+ await assertFails(setDoc(identity(a),{type:'passport',number:'X'.repeat(65)}));
+ await assertFails(setDoc(identity(a),{type:'passport',number:'TEST',expiry:'2030-01-01'}));
+ await assertSucceeds(setDoc(identity(a),{type:'cni',number:'TEST-CNI-002'}));
+ await assertSucceeds(setDoc(ref(a,'deleteDraft'),draft));
+ await assertFails(deleteDoc(ref(b,'deleteDraft')));
+ await assertFails(deleteDoc(ref(adm,'deleteDraft')));
+ await assertSucceeds(deleteDoc(ref(a,'deleteDraft')));
+ assert.equal((await getDoc(ref(a,'deleteDraft'))).exists(),false);
+ await assertFails(deleteDoc(ref(a,'correct')));
+ await assertFails(deleteDoc(ref(a)));
+ await assertFails(deleteDoc(ref(adm)));
+ console.log('OK: identité privée, deux types, refus tiers, pas de liste, suppression propriétaire des brouillons uniquement.');
  console.log('OK: présence, identité, dates serveur, isolation et clôture des sessions.');
  console.log('OK: règles dates, profils, isolation, journal atomique, anciens dossiers, retransmission.');
 } finally {await env.cleanup();}

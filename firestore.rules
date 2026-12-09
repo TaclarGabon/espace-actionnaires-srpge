@@ -194,6 +194,16 @@ service cloud.firestore {
       allow get: if own(uid);
     }
 
+    // Identifiants séparés des dossiers et des listes/export généraux.
+    match /srpge_identity/{uid} {
+      allow get: if own(uid) || admin();
+      allow create, update: if own(uid)
+        && request.resource.data.keys().hasOnly(['type','number'])
+        && request.resource.data.type in ['passport','cni']
+        && requiredText(request.resource.data.number,64)
+        && request.resource.data.number.matches('[^\\s]([^\\r\\n]*[^\\s])?');
+    }
+
     match /srpge_users/{uid} {
       allow get: if own(uid) || admin();
       allow list: if admin();
@@ -211,6 +221,8 @@ service cloud.firestore {
         && request.resource.data.version == 1
         && request.resource.data.status in ['Brouillon', 'Transmis'] && noReview(request.resource.data)
         && createDates(request.resource.data);
+
+      allow delete: if own(resource.data.uid) && resource.data.status == 'Brouillon' && noReview(resource.data);
 
       allow update: if validDossier(request.resource.data)
         && request.resource.data.uid == resource.data.uid
