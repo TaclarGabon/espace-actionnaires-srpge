@@ -67,7 +67,7 @@ service cloud.firestore {
     }
 
     function ownerDates(before, after) {
-      return (after.status == 'Transmis' && before.status in ['Brouillon','À corriger'])
+      return (after.status == 'Transmis' && before.status in ['Brouillon','À corriger','Transmis'])
         ? (validSubscriptionDate(after.get('subscriptionDate',''))
           && after.get('lastSubmittedAt',null) == request.time
           && (before.status == 'Brouillon'
@@ -108,10 +108,21 @@ service cloud.firestore {
         && d.reason == '' && d.sentAt == null && d.official.size() == 0;
     }
 
+    // Une correction documentaire ne peut ni effacer ni modifier un paiement contrôlé.
+    function ownerPaymentPreserved(before, after) {
+      return before.payOK
+        ? after.payOK && after.type == before.type && after.branch == before.branch
+          && after.qty == before.qty && after.paid == before.paid
+          && after.paymode == before.paymode && after.entered == before.entered
+          && after.payment == before.payment
+        : !after.payOK;
+    }
+
     function ownerEdit(before, after) {
       return own(before.uid) && after.profile.email == request.auth.token.email && ownerDates(before, after)
-        && ((before.status in ['Brouillon', 'À corriger']
-             && !after.docOK && !after.payOK
+        && (((before.status in ['Brouillon', 'À corriger']
+               || (before.status == 'Transmis' && noReview(before)))
+             && !after.docOK && ownerPaymentPreserved(before, after)
              && (after.status == 'Transmis'
                  || (before.status == 'Brouillon' && after.status == 'Brouillon')
                  || (before.status == 'À corriger' && after.status == 'À corriger'

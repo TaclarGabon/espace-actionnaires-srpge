@@ -159,7 +159,7 @@ export async function saveRecord(uid, record, previous) {
         if(before && Object.prototype.hasOwnProperty.call(before,key)) data[key]=before[key];
         else delete data[key];
       }
-      if(data.status==='Transmis' && (!before || ['Brouillon','À corriger'].includes(before.status))){
+      if(data.status==='Transmis' && (!before || ['Brouillon','À corriger','Transmis'].includes(before.status))){
         if(!before || before.status==='Brouillon') data.submittedAt=serverTimestamp();
         data.lastSubmittedAt=serverTimestamp();
       }

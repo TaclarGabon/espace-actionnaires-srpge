@@ -34,7 +34,7 @@ async function view(file) {
   alert('Ouverture impossible : ' + error.message);
  }
 }
-function fileRow(parent,f,remove){let r=el('p',f.name+' ');r.append(btn('Voir',()=>view(f)));if(remove)r.append(btn('Retirer',remove));parent.append(r)}function addFile(id){let row=document.createElement('div'),f=document.createElement('input');f.type='file';f.accept='image/jpeg,image/png,image/webp,.pdf';f.multiple=true;f.onchange=()=>{for(let file of f.files){let holder=document.createElement('div');holder.file=file;fileRow(holder,file,()=>holder.remove());$(id).append(holder)}row.remove()};row.append(f,btn('Annuler',()=>row.remove()));$(id).append(row)}function files(id){return [...$(id).children].map(x=>x.file).filter(Boolean)}function restore(id,fs){$(id).replaceChildren();for(let f of fs){let h=document.createElement('div');h.file=f;fileRow(h,f,()=>h.remove());$(id).append(h)}}function toggle(){$('old').classList.toggle('hide',$('type').value==='new');$('new').classList.toggle('hide',$('type').value==='old');calc()}function amount(){return Number($('paid').value.replace(/\D/g,''))||0}function calc(){let t=Number($('qty').value)*100000,m=$('paymode').value;$('paid').readOnly=m!=='other';$('paid').value=m==='total'?fmt(t):m==='other'?($('paid').value.replace(/\D/g,'')?fmt(amount()):''):'';$('total').textContent=money(t);$('balance').textContent=money(Math.max(0,t-amount()))}
+function fileRow(parent,f,remove){let r=el('p',f.name+' ');r.append(btn('Voir',()=>view(f)));if(remove)r.append(btn('Retirer',remove));parent.append(r)}function addFile(id){let row=document.createElement('div'),f=document.createElement('input');f.type='file';f.accept='image/jpeg,image/png,image/webp,.pdf';f.multiple=true;f.onchange=()=>{for(let file of f.files){let holder=document.createElement('div');holder.file=file;fileRow(holder,file,()=>holder.remove());$(id).append(holder)}row.remove()};row.append(f,btn('Annuler',()=>row.remove()));$(id).append(row)}function files(id){return [...$(id).children].map(x=>x.file).filter(Boolean)}function restore(id,fs){$(id).replaceChildren();for(let f of fs){let h=document.createElement('div');h.file=f;fileRow(h,f,()=>h.remove());$(id).append(h)}}function toggle(){const type=$('type').value;$('old').classList.toggle('hide',type!=='old');$('new').classList.toggle('hide',type!=='new');if(!ADMIN&&type){const source=$(type==='old'?'manualproof':'proof'),target=$(type==='old'?'proof':'manualproof');for(const row of [...source.children]){if(row.file)target.append(row);else row.remove();}}calc();if(!ADMIN&&editing?.payOK)$('paid').readOnly=true;}function amount(){return Number($('paid').value.replace(/\D/g,''))||0}function calc(){let t=Number($('qty').value)*100000,m=$('paymode').value;$('paid').readOnly=m!=='other';$('paid').value=m==='total'?fmt(t):m==='other'?($('paid').value.replace(/\D/g,'')?fmt(amount()):''):'';$('total').textContent=money(t);$('balance').textContent=money(Math.max(0,t-amount()))}
 
 let stopRecords, stopAdmin, stopAudit, stopProfiles, session = 0, saving = false, adminEvents=[], adminName='', allProfiles=[], expandedArchives=new Set(), adminTab='todo', adminFilter='', adminEdits=new Map();
 let registering=false;
@@ -84,14 +84,31 @@ function shareNav(id){if(ADMIN)return;sharePage=id;const actual=id==='summary'?'
 function initShare(){for(const b of $('nav').querySelectorAll('[data-ico]')){const icon=el('span','');icon.innerHTML=shareIcon(b.dataset.ico);b.prepend(icon);}for(const n of document.querySelectorAll('[data-icon]'))n.innerHTML=shareIcon(n.dataset.icon);window.toggleMenu=shareToggleMenu;}
 function shareIdentity(){if(ADMIN)return;const name=savedProfile?.fullname||auth.currentUser?.email||'Actionnaire';$('who').textContent=name;$('initials').textContent=name.split(/[ .@]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('')||'—';const account=$('share-account');account.replaceChildren();const info=el('div','');info.className='who';const avatar=el('div',$('initials').textContent);avatar.className='avatar';const body=el('div','');body.append(el('b',name),el('small',auth.currentUser?.email||''));info.append(avatar,body);account.append(info);}
 function sharePill(r){if(r.status==='Annulé')return ['Annulé','red'];if(r.status==='Brouillon')return ['Brouillon','gray'];if(r.sentAt)return ['Finalisée','green'];if(r.status==='À corriger'||r.confirmation==='partial')return ['À compléter','orange'];if(r.confirmation==='total')return ['À finaliser','blue'];return ['En cours','blue'];}
+function canEditOwn(r){return !!r&& (r.status==='Brouillon'||r.status==='À corriger'||(r.status==='Transmis'&&!r.docOK&&!r.payOK&&r.confirmation===null&&!r.sentAt));}
+function sameVerifiedPayment(before,after){
+ if(!before?.payOK)return true;
+ const scalar=['type','branch','qty','paid','paymode'];
+ if(!scalar.every(k=>before[k]===after[k]))return false;
+ const key=f=>f?.id&&f?.name?f.id+'\u0000'+f.name:'';
+ const a=before.payment.map(key).sort(),b=after.payment.map(key).sort();
+ return a.length===b.length&&b.every((v,i)=>v&&v===a[i]);
+}
+function updateEditNotice(){
+ if(ADMIN)return;
+ const existing=editing&&editing.status!=='Brouillon';
+ $('save-draft').hidden=!!existing;
+ $('edit-notice').hidden=!existing;
+ $('edit-notice').textContent=existing?'Modification du même dossier : les pièces déjà jointes sont conservées. Vérifiez puis retransmettez les changements.'+(editing.payOK?' Le paiement déjà confirmé reste inchangé. Pour le rectifier, contactez l’administration.':''):'';
+ for(const id of ['type','branch','qty','paymode'])$(id).disabled=!!(existing&&editing.payOK);
+}
 function shareRecord(r,expanded,editable){const d=accordion('');d.className='sub';const top=d.querySelector('summary'),sm=el('div',''),pill=el('span',sharePill(r)[0]),amt=el('span',fmt(r.qty)+' action(s) · '+money(r.qty*100000));sm.className='submain';sm.append(el('b',r.branch||'Projet non renseigné'),el('small','Souscription du '+displayDate(r.subscriptionDate)));pill.className='pill '+sharePill(r)[1];amt.className='amount';top.append(sm,pill,amt);d.open=expanded.has(r.id);d.ontoggle=()=>{if(d.isConnected){if(d.open)expanded.add(r.id);else expanded.delete(r.id);}};
  const detail=el('div','');detail.className='detail';const grid=el('div','');grid.className='detailgrid';const confirmed=r.payOK?r.paid:0,total=r.qty*100000;
  for(const [label,value] of [['Date de souscription',displayDate(r.subscriptionDate)],['Montant déclaré payé',money(r.paid)],['Paiement confirmé',money(confirmed)],['Reste sur montants confirmés',money(Math.max(0,total-confirmed))]]){const cell=el('div','');cell.append(el('span',label),el('strong',value));grid.append(cell);}detail.append(grid);
  if(total>0&&r.status!=='Annulé'){const ratio=Math.max(0,Math.min(100,100*confirmed/total));const progress=el('div',''),fill=el('i','');progress.className='progress';fill.style.width=ratio+'%';progress.append(fill);const note=el('p',Math.round(ratio)+' % du montant souscrit confirmé par l’administration.');note.className='note';detail.append(progress,note);}
  if(r.reason){const note=el('p','Message Administration : '+r.reason);note.className='notice';detail.append(note);}
- if(editable){const body=el('div','');body.className='record-body';recap(body,r);if(['Brouillon','À corriger'].includes(r.status)||r.confirmation==='partial')body.append(btn('Modifier / compléter',()=>edit(r)));if(r.status==='Brouillon')body.append(btn('Supprimer ce brouillon',()=>removeDraft(r)));
+ if(editable){const body=el('div','');body.className='record-body';recap(body,r);if(canEditOwn(r))body.append(btn('Modifier / compléter mon dossier',()=>edit(r)));if(r.status==='Brouillon')body.append(btn('Supprimer ce brouillon',()=>removeDraft(r)));
  else if(['Transmis','À corriger'].includes(r.status)&&!r.docOK&&!r.payOK)body.append(btn('Annuler ma déclaration',()=>removeRecord(r)));
- else if(!['Annulé','Brouillon'].includes(r.status))body.append(el('small','Pour rectifier ou annuler un dossier déjà contrôlé, contactez l’administration.'));body.append(statusBox(r));if(r.sentAt)body.append(attestCard(r));detail.append(body);}
+ else if(!canEditOwn(r)&&!['Annulé','Brouillon'].includes(r.status))body.append(el('small','Pour rectifier ou annuler un dossier déjà contrôlé, contactez l’administration.'));body.append(statusBox(r));if(r.sentAt)body.append(attestCard(r));detail.append(body);}
  d.append(detail);return d;}
 function compareSubscriptionDate(a,b){
  const date=r=>typeof r.subscriptionDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.subscriptionDate)?r.subscriptionDate:'';
@@ -125,6 +142,7 @@ function clearSession() {
  expandedGroups.clear(); expandedSubs.clear(); expandedOwn.clear(); archiveOpen=false; savedProfile=null;
  editing = pending = null;
  started = false;
+ if(!ADMIN)updateEditNotice();
  $('app').classList.add('hide');
  document.querySelectorAll(ADMIN?'.panel':'#content > section.panel').forEach(panel => panel.classList.add('hide'));if(!ADMIN){shareDashExpanded.clear();$('share-dash-items').replaceChildren();$('share-metrics').replaceChildren();$('share-account').replaceChildren();$('who').textContent='Actionnaire';$('initials').textContent='—';$('share-profile-saved').hidden=true;shareNav('dashboard');}
  for (const id of ['items','reviews','stats','officialDocs','checks','proof','manualproof','payment']) {
@@ -298,9 +316,9 @@ async function commit(record, previous) {
 
 if (ADMIN) {consoleInit();setLogin();}else initShare();
 
-function newSub(){started=true;editing=null;pending=null;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());toggle();if($('sub').classList.contains('hide'))show('sub')}function profile(){$('fullname').value=$('firstname').value.trim()+' '+$('lastname').value.trim();$('welcome').textContent='Bienvenue, '+$('fullname').value;return Object.fromEntries(['fullname','firstname','lastname','birth','address','city','country','phone','email'].map(k=>[k,$(k).value.trim()]))}
+function newSub(){started=true;editing=null;pending=null;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());updateEditNotice();toggle();if($('sub').classList.contains('hide'))show('sub')}function profile(){$('fullname').value=$('firstname').value.trim()+' '+$('lastname').value.trim();$('welcome').textContent='Bienvenue, '+$('fullname').value;return Object.fromEntries(['fullname','firstname','lastname','birth','address','city','country','phone','email'].map(k=>[k,$(k).value.trim()]))}
 function validProfile(p){return profileFields.every(k=>p[k] && p[k].length<=(k==='address'?500:255)) && p.birth<=$('birth').max}
-function collect(){return {subscriptionDate:$('subscriptionDate').value,type:$('type').value,branch:$('branch').value,qty:Number($('qty').value),paid:amount(),paymode:$('paymode').value,entered:$('paid').value,proof:files($('type').value==='old'?'proof':'manualproof'),payment:files('payment'),profile:profile(),status:'Brouillon',docOK:false,payOK:false,reason:'',confirmation:null,sentAt:null,official:[]}}function conditions(r){return [['Coordonnées de l’actionnaire', ['firstname','lastname','birth','address','city','country','phone','email'].every(k=>r.profile[k].trim())&&r.profile.birth<=new Date().toISOString().slice(0,10)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.profile.email),r.profile.fullname],['Projet',r.branch,r.branch],['Date de souscription',validDate(r.subscriptionDate),displayDate(r.subscriptionDate)],['Nombre d’actions',Number.isSafeInteger(r.qty)&&r.qty<=100000000&&r.qty>0,fmt(r.qty)],['Situation du paiement (obligatoire)',paymentChoiceValid(r),r.paymode==='total'?'Totalité déclarée payée':r.paymode==='other'?'Paiement partiel / autre montant déclaré':'Choix non renseigné'],['Montant déclaré payé',paymentChoiceValid(r),money(r.paid)],['Fiche de souscription (facultative)',true,r.proof],['Justificatifs de paiement (obligatoires)',r.payment.length>0,r.payment]]}function paymentChoiceValid(r){return r.entered!==''&&Number.isSafeInteger(r.paid)&&r.paid>0&&r.paid<=r.qty*100000&&(r.paymode==='other'||(r.paymode==='total'&&r.paid===r.qty*100000));}
+function collect(){return {subscriptionDate:$('subscriptionDate').value,type:$('type').value,branch:$('branch').value,qty:Number($('qty').value),paid:amount(),paymode:$('paymode').value,entered:$('paid').value,proof:files($('type').value==='old'?'proof':'manualproof'),payment:files('payment'),profile:profile(),status:'Brouillon',docOK:false,payOK:false,reason:'',confirmation:null,sentAt:null,official:[]}}function conditions(r){return [['Coordonnées de l’actionnaire', ['firstname','lastname','birth','address','city','country','phone','email'].every(k=>r.profile[k].trim())&&r.profile.birth<=new Date().toISOString().slice(0,10)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.profile.email),r.profile.fullname],['Type de souscription',['old','new'].includes(r.type),r.type==='old'?'Souscription existante':r.type==='new'?'Nouvelle souscription':'Non renseigné'],['Projet',r.branch,r.branch],['Date de souscription',validDate(r.subscriptionDate),displayDate(r.subscriptionDate)],['Nombre d’actions',Number.isSafeInteger(r.qty)&&r.qty<=100000000&&r.qty>0,fmt(r.qty)],['Situation du paiement (obligatoire)',paymentChoiceValid(r),r.paymode==='total'?'Totalité déclarée payée':r.paymode==='other'?'Paiement partiel / autre montant déclaré':'Choix non renseigné'],['Montant déclaré payé',paymentChoiceValid(r),money(r.paid)],['Fiche de souscription (facultative)',true,r.proof],['Justificatifs de paiement (obligatoires)',r.payment.length>0,r.payment]]}function paymentChoiceValid(r){return r.entered!==''&&Number.isSafeInteger(r.paid)&&r.paid>0&&r.paid<=r.qty*100000&&(r.paymode==='other'||(r.paymode==='total'&&r.paid===r.qty*100000));}
 const payMode=$('paymode');payMode.required=true;payMode.options[0].textContent='— Choix obligatoire —';payMode.options[2].textContent='J’ai effectué un paiement partiel / autre montant';
 payMode.closest('label').firstChild.textContent='Situation du paiement (obligatoire)';
 $('paid').closest('label').firstChild.textContent='Montant déclaré payé (FCFA)';
@@ -319,23 +337,23 @@ function displayTimestamp(value){return value?.toDate?value.toDate().toLocaleStr
 const subscriptionDate=document.createElement('input');subscriptionDate.type='date';subscriptionDate.id='subscriptionDate';subscriptionDate.min='1900-01-01';subscriptionDate.max=localToday();
 const subscriptionLabel=el('label','Date de souscription (date figurant sur le bulletin)');subscriptionLabel.append(subscriptionDate);
 $('branch').closest('label').after(subscriptionLabel,el('small','La date de transmission à l’administration est enregistrée automatiquement, séparément.'));
-function recap(parent,r){for(let [label,ok,value] of conditions(r)){let optional=label.includes('(facultative)');let a=el('article','');const missing=optional&&!value.length;const heading=el('strong',(missing?'✗ ':ok?'✓ ':'✗ ')+(optional?'Bulletin de souscription (obligatoire pour validation)':label));heading.style.color=missing||!ok?'#a12727':'#176b44';a.append(heading);if(Array.isArray(value)){if(!value.length)a.append(el('p',optional?'Non fourni — transmission initiale possible ; obligatoire pour validation définitive.':'Aucun justificatif fourni — pièce obligatoire'));value.forEach(f=>fileRow(a,f))}else a.append(el('p',value||'Non renseigné'));parent.append(a)}if(r.status!=='Brouillon'){parent.append(el('p','Première transmission à l’administration : '+displayTimestamp(r.submittedAt)+' (heure du Gabon)'));if(r.lastSubmittedAt?.toDate && (!r.submittedAt?.toDate || r.lastSubmittedAt.toMillis()!==r.submittedAt.toMillis()))parent.append(el('p','Dernière transmission : '+displayTimestamp(r.lastSubmittedAt)+' (heure du Gabon)'));}parent.append(el('p','Actions couvertes par le montant déclaré : '+Math.floor(r.paid/100000)+' / '+r.qty+' · Reste : '+money(Math.max(0,r.qty*100000-r.paid))))}function save(send){let r=collect();if(send){pending=r;const modify=$('summary').querySelector('button.alt');modify.textContent='Modifier';modify.onclick=()=>show('sub');$('send').textContent='Transmettre à l’administration';$('send').style.background='';$('checks').replaceChildren();recap($('checks'),r);$('send').disabled=!conditions(r).every(x=>x[1]);$('checks').append(el('p',$('send').disabled?'Dossier incomplet : corrigez les éléments manquants.':(r.proof.length?'Dossier prêt à transmettre.':'Dossier prêt à transmettre — bulletin à compléter.')));show('summary')}else{store(r)}}async function store(record) {
+function recap(parent,r){for(let [label,ok,value] of conditions(r)){let optional=label.includes('(facultative)');let a=el('article','');const missing=optional&&!value.length;const heading=el('strong',(missing?'✗ ':ok?'✓ ':'✗ ')+(optional?'Bulletin de souscription (obligatoire pour validation)':label));heading.style.color=missing||!ok?'#a12727':'#176b44';a.append(heading);if(Array.isArray(value)){if(!value.length)a.append(el('p',optional?'Non fourni — transmission initiale possible ; obligatoire pour validation définitive.':'Aucun justificatif fourni — pièce obligatoire'));value.forEach(f=>fileRow(a,f))}else a.append(el('p',value||'Non renseigné'));parent.append(a)}if(r.status!=='Brouillon'){parent.append(el('p','Première transmission à l’administration : '+displayTimestamp(r.submittedAt)+' (heure du Gabon)'));if(r.lastSubmittedAt?.toDate && (!r.submittedAt?.toDate || r.lastSubmittedAt.toMillis()!==r.submittedAt.toMillis()))parent.append(el('p','Dernière transmission : '+displayTimestamp(r.lastSubmittedAt)+' (heure du Gabon)'));}parent.append(el('p','Actions couvertes par le montant déclaré : '+Math.floor(r.paid/100000)+' / '+r.qty+' · Reste : '+money(Math.max(0,r.qty*100000-r.paid))))}function save(send){let r=collect();if(!['old','new'].includes(r.type)){alert('Choisissez le type de souscription : existante ou nouvelle.');$('type').focus();return;}if(editing&&!canEditOwn(editing))return alert('Ce dossier est déjà contrôlé. Contactez l’administration.');if(editing?.payOK&&!sameVerifiedPayment(editing,r))return alert('Le paiement a déjà été confirmé. Ne modifiez ni le montant, ni les justificatifs de paiement, ni le projet ou le nombre d’actions. Contactez l’administration si nécessaire.');if(!send&&editing&&editing.status!=='Brouillon')return alert('Vérifiez puis retransmettez les modifications de ce dossier.');if(send){pending=r;const modify=$('summary').querySelector('button.alt');modify.textContent='Modifier';modify.onclick=()=>show('sub');$('send').textContent='Transmettre à l’administration';$('send').style.background='';$('checks').replaceChildren();recap($('checks'),r);$('send').disabled=!conditions(r).every(x=>x[1]);$('checks').append(el('p',$('send').disabled?'Dossier incomplet : corrigez les éléments manquants.':(r.proof.length?'Dossier prêt à transmettre.':'Dossier prêt à transmettre — bulletin à compléter.')));show('summary')}else{store(r)}}async function store(record) {
  if (saving) return;
  if (!validProfile(record.profile)) return alert('Complétez vos coordonnées avant d’enregistrer.');
- if (editing?.status === 'À corriger' && record.status === 'Brouillon') {
-  record.status = 'À corriger';
-  record.reason = editing.reason;
-  record.confirmation = 'partial';
- }
+ if (!['old','new'].includes(record.type)) return alert('Choisissez le type de souscription.');
+ if(editing&&!canEditOwn(editing))return alert('Ce dossier ne peut plus être modifié directement.');
+ if(editing&&editing.status!=='Brouillon'&&record.status!=='Transmis')return alert('Vérifiez puis retransmettez ce dossier.');
+ if(editing?.payOK){if(!sameVerifiedPayment(editing,record))return alert('Paiement déjà confirmé : contactez l’administration pour le rectifier.');record.payOK=true;record.entered=editing.entered;}
+ const wasUpdate=!!editing&&editing.status!=='Brouillon';
  if (await commit(record, editing)) {
   editing = pending = null;
   started = false;
-  $('subform').reset();
+  $('subform').reset();updateEditNotice();
   ['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());
   toggle();
   if(record.status==='Transmis'){
    $('checks').replaceChildren();
-   const success=el('div','✓ Dossier transmis à l’administration avec succès.');
+   const success=el('div',wasUpdate?'✓ Dossier modifié et retransmis à l’administration avec succès.':'✓ Dossier transmis à l’administration avec succès.');
    success.className='status-box ok';success.setAttribute('role','status');
    $('checks').append(success,el('p',record.branch+' · '+fmt(record.qty)+' action(s) · '+money(record.qty*100000)));
    $('send').textContent='✓ Dossier transmis';$('send').style.background='#176b44';$('send').disabled=true;
@@ -355,20 +373,22 @@ async function transmit() {
 $('subform').noValidate=true;
 $('subform').onsubmit=event=>{event.preventDefault();save(true)};
 function edit(record) {
+ if(ADMIN||saving||record.uid!==activeUid||!canEditOwn(record))return alert('Ce dossier est déjà contrôlé ou ne peut pas être modifié.');
+ if(started&&editing?.id!==record.id&&!confirm('Ouvrir ce dossier ? Les modifications non enregistrées du formulaire actuel seront perdues.'))return;
  if (!$('sub').classList.contains('hide')) $('sub').classList.add('hide');
  newSub();
  editing = record;
  for (const key of ['type','branch','qty','paymode','paid','subscriptionDate']) $(key).value = record[key]||'';
  restore(record.type==='old'?'proof':'manualproof',record.proof);
  restore('payment',record.payment);
- toggle();
+ updateEditNotice();toggle();
 }
 async function removeDraft(record){
  if(ADMIN||saving||!activeUid||record.status!=='Brouillon')return;
  if(!confirm('Supprimer ce brouillon non transmis ? Cette opération ne peut pas être annulée. Vous pourrez créer une nouvelle souscription.'))return;
  const uid=activeUid;saving=true;
  try{await deleteDraft(uid,record);if(activeUid!==uid)return;records=records.filter(r=>r.id!==record.id);expandedOwn.delete(record.id);
-  if(editing?.id===record.id){editing=pending=null;started=false;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());toggle();show('list');}
+  if(editing?.id===record.id){editing=pending=null;started=false;$('subform').reset();updateEditNotice();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());toggle();show('list');}
   render();
  }catch(error){alert('Suppression impossible : '+error.message);}finally{saving=false;}
 }

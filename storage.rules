@@ -14,9 +14,13 @@ service firebase.storage {
       return firestore.get(/databases/(default)/documents/dossiers/$(id)).data;
     }
 
-    function editableDossier(uid, id) {
+    function editableDossier(uid, id, category) {
       return !firestore.exists(/databases/(default)/documents/dossiers/$(id))
-        || (dossier(id).uid == uid && dossier(id).status in ['Brouillon', 'À corriger']);
+        || (dossier(id).uid == uid
+            && (dossier(id).status in ['Brouillon', 'À corriger']
+                || (dossier(id).status == 'Transmis' && !dossier(id).docOK && !dossier(id).payOK
+                    && dossier(id).confirmation == null && dossier(id).sentAt == null))
+            && (category != 'payment' || !dossier(id).payOK));
     }
 
     function validFile(fileId) {
@@ -28,7 +32,7 @@ service firebase.storage {
     match /dossiers/{uid}/{id}/{category}/{fileId} {
       allow create: if resource == null && validFile(fileId) && (
         (category in ['proof', 'payment'] && own(uid) && id.matches('[0-9A-Za-z]{20}')
-            && editableDossier(uid, id))
+            && editableDossier(uid, id, category))
         || (category == 'official' && admin() && dossier(id).uid == uid
             && dossier(id).confirmation == 'total')
       );
