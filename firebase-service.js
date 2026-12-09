@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, query, where,
-  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, runTransaction
+  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, runTransaction, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {
   getStorage, connectStorageEmulator, ref, uploadBytes, getBlob
@@ -36,15 +36,28 @@ const dossiersFor = uid => query(dossiers, adminPage
 
 export const watchAdmin = (uid, next, error) =>
   onSnapshot(doc(db, 'admins', uid), { includeMetadataChanges: true }, snapshot => {
-    if (!snapshot.metadata.fromCache) next(snapshot.exists());
+    if (!snapshot.metadata.fromCache) next(snapshot.exists() ? snapshot.data() : null);
   }, error);
 export const loadProfile = async uid => (await getDocFromServer(users(uid))).data();
 export const saveProfileData = (uid, profile) => setDoc(users(uid), profile);
 
 const toRecords = snapshot => snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
 export const watchRecords = (uid, next, error) =>
-  onSnapshot(dossiersFor(uid), snapshot => next(toRecords(snapshot)), error);
+  onSnapshot(dossiersFor(uid), {includeMetadataChanges:true}, snapshot => {if(!snapshot.metadata.hasPendingWrites) next(toRecords(snapshot));}, error);
 export const loadRecords = async uid => toRecords(await getDocsFromServer(dossiersFor(uid)));
+const adminEvents = collection(db, 'admin_events');
+export const loadProfiles = async () => toRecords(await getDocsFromServer(collection(db, 'srpge_users')));
+export const loadAdminEvents = async () => toRecords(await getDocsFromServer(adminEvents));
+export const watchAdminEvents = (next, error) => onSnapshot(adminEvents, {includeMetadataChanges:true}, snap => {
+ if (!snap.metadata.hasPendingWrites) next(toRecords(snap));
+}, error);
+function auditKind(before, after) {
+ if (after.status === 'Annulé') return 'annulation';
+ if (after.sentAt !== null && after.sentAt !== before.sentAt) return 'envoi';
+ if (after.confirmation === 'total' && before.confirmation !== 'total') return 'validation';
+ if (after.confirmation === 'partial') return 'correction';
+ return 'verification';
+}
 
 export const FILE_LIMIT = 10_000_000;
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -120,6 +133,17 @@ export async function saveRecord(uid, record, previous) {
     const current = await transaction.get(pointer);
     if ((current.data()?.version ?? 0) !== (previous?.version ?? 0)) {
       throw Error('Le dossier a été modifié. Rouvrez-le pour consulter sa dernière version.');
+    }
+    if (adminPage) {
+      const administrator = await transaction.get(doc(db, 'admins', uid));
+      if (!administrator.exists()) throw Error('Accès administrateur retiré.');
+      const email = auth.currentUser.email;
+      transaction.set(doc(adminEvents, pointer.id+'_'+data.version), {
+        dossierId:pointer.id, version:data.version, actorUid:uid, actorEmail:email,
+        actorName:administrator.data().name ?? email, action:auditKind(current.data(), data),
+        status:data.status, confirmation:data.confirmation, docOK:data.docOK, payOK:data.payOK,
+        at:serverTimestamp()
+      });
     }
     transaction.set(pointer, data);
     if (!adminPage && record.status !== 'Annulé') {

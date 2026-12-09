@@ -100,12 +100,51 @@ service cloud.firestore {
              ['version', 'status', 'docOK', 'payOK', 'reason', 'confirmation', 'sentAt', 'official']);
     }
 
+    function auditKind(before, after) {
+      return after.status == 'Annulé' ? 'annulation'
+        : after.sentAt != null && after.sentAt != before.sentAt ? 'envoi'
+        : after.confirmation == 'total' && before.confirmation != 'total' ? 'validation'
+        : after.confirmation == 'partial' ? 'correction' : 'verification';
+    }
+
+    function hasAudit(id, after) {
+      let event = getAfter(/databases/$(database)/documents/admin_events/$(id + '_' + string(after.version)));
+      return event != null && event.data.actorUid == request.auth.uid
+        && event.data.dossierId == id && event.data.version == after.version
+        && event.data.at == request.time;
+    }
+
+    function validEvent(eventId, e) {
+      let before = get(/databases/$(database)/documents/dossiers/$(e.dossierId)).data;
+      let after = getAfter(/databases/$(database)/documents/dossiers/$(e.dossierId)).data;
+      let identity = get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+      return e.keys().hasOnly(['dossierId','version','actorUid','actorEmail','actorName',
+                              'action','status','confirmation','docOK','payOK','at'])
+        && e.dossierId is string && e.version is int
+        && eventId == e.dossierId + '_' + string(e.version)
+        && e.actorUid == request.auth.uid && e.actorEmail == request.auth.token.email
+        && requiredText(e.actorName, 320)
+        && e.actorName == identity.get('name', request.auth.token.email)
+        && e.at == request.time && e.version == after.version
+        && after.version == before.version + 1
+        && adminEdit(before, after) && validDossier(after)
+        && e.action == auditKind(before, after) && e.status == after.status
+        && e.confirmation == after.confirmation && e.docOK == after.docOK && e.payOK == after.payOK;
+    }
+
+    match /admin_events/{eventId} {
+      allow get, list: if admin();
+      allow create: if admin() && validEvent(eventId, request.resource.data);
+      // Aucune modification ni suppression depuis le client.
+    }
+
     match /admins/{uid} {
       allow get: if own(uid);
     }
 
     match /srpge_users/{uid} {
-      allow get: if own(uid);
+      allow get: if own(uid) || admin();
+      allow list: if admin();
       allow create, update: if own(uid) && validProfile(request.resource.data)
         && request.resource.data.email == request.auth.token.email;
     }
@@ -123,7 +162,7 @@ service cloud.firestore {
       allow update: if validDossier(request.resource.data)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.version == resource.data.version + 1
-        && (ownerEdit(resource.data, request.resource.data) || adminEdit(resource.data, request.resource.data));
+        && (ownerEdit(resource.data, request.resource.data) || (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)));
     }
   }
 }
