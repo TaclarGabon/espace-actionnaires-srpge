@@ -47,6 +47,7 @@ export const watchRecords = (uid, next, error) =>
 export const loadRecords = async uid => toRecords(await getDocsFromServer(dossiersFor(uid)));
 const adminEvents = collection(db, 'admin_events');
 export const loadProfiles = async () => toRecords(await getDocsFromServer(collection(db, 'srpge_users')));
+export const watchProfiles = (next,error) => onSnapshot(collection(db,'srpge_users'), {includeMetadataChanges:true}, snap=>{if(!snap.metadata.hasPendingWrites)next(toRecords(snap));},error);
 export const loadAdminEvents = async () => toRecords(await getDocsFromServer(adminEvents));
 export const watchAdminEvents = (next, error) => onSnapshot(adminEvents, {includeMetadataChanges:true}, snap => {
  if (!snap.metadata.hasPendingWrites) next(toRecords(snap));
@@ -134,6 +135,18 @@ export async function saveRecord(uid, record, previous) {
     if ((current.data()?.version ?? 0) !== (previous?.version ?? 0)) {
       throw Error('Le dossier a été modifié. Rouvrez-le pour consulter sa dernière version.');
     }
+    const before=current.data();
+    if (!adminPage) {
+      // Preserve server timestamps even when the owner edits a returned dossier.
+      for(const key of ['submittedAt','lastSubmittedAt']) {
+        if(before && Object.prototype.hasOwnProperty.call(before,key)) data[key]=before[key];
+        else delete data[key];
+      }
+      if(data.status==='Transmis' && (!before || ['Brouillon','À corriger'].includes(before.status))){
+        if(!before || before.status==='Brouillon') data.submittedAt=serverTimestamp();
+        data.lastSubmittedAt=serverTimestamp();
+      }
+    }
     if (adminPage) {
       const administrator = await transaction.get(doc(db, 'admins', uid));
       if (!administrator.exists()) throw Error('Accès administrateur retiré.');
@@ -150,6 +163,8 @@ export async function saveRecord(uid, record, previous) {
       transaction.set(users(uid), data.profile);
     }
   });
+  // The committed document contains resolved server timestamps. A failed read must not undo the successful write.
+  try {const saved=await getDocFromServer(pointer);if(saved.exists())return decodeRecord({...saved.data(),id:pointer.id});} catch (_) {}
   return decodeRecord({ ...data, id: pointer.id });
 }
 

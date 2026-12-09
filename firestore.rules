@@ -36,7 +36,7 @@ service cloud.firestore {
       return d.keys().hasOnly(['uid', 'version', 'profile', 'type', 'branch', 'qty',
                                'paid', 'paymode', 'entered', 'proof', 'payment',
                                'status', 'docOK', 'payOK', 'reason', 'confirmation',
-                               'sentAt', 'official'])
+                               'sentAt', 'official', 'subscriptionDate', 'submittedAt', 'lastSubmittedAt'])
         && requiredText(d.uid, 128) && d.version is int && d.version > 0
         && validProfile(d.profile) && d.type in ['old', 'new']
         && d.branch in ['', 'SRPGE – Capital social', 'G10 Village', 'G10 BTP',
@@ -51,7 +51,36 @@ service cloud.firestore {
         && d.official is map && d.official.size() <= 10
         && d.docOK is bool && d.payOK is bool && (!d.docOK || d.proof.size() > 0)
         && text(d.reason, 2000)
+        && (d.get('subscriptionDate','') == '' || validSubscriptionDate(d.subscriptionDate))
+        && (d.get('submittedAt',null) == null || d.submittedAt is timestamp)
+        && (d.get('lastSubmittedAt',null) == null || d.lastSubmittedAt is timestamp)
         && validStatus(d);
+    }
+
+    function validSubscriptionDate(value) {
+      return value is string && value.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])');
+    }
+
+    function timestampsUnchanged(before, after) {
+      return before.get('submittedAt',null) == after.get('submittedAt',null)
+        && before.get('lastSubmittedAt',null) == after.get('lastSubmittedAt',null);
+    }
+
+    function ownerDates(before, after) {
+      return (after.status == 'Transmis' && before.status in ['Brouillon','À corriger'])
+        ? (validSubscriptionDate(after.get('subscriptionDate',''))
+          && after.get('lastSubmittedAt',null) == request.time
+          && (before.status == 'Brouillon'
+            ? after.get('submittedAt',null) == request.time
+            : after.get('submittedAt',null) == before.get('submittedAt',null)))
+        : timestampsUnchanged(before, after);
+    }
+
+    function createDates(d) {
+      return d.status == 'Transmis'
+        ? validSubscriptionDate(d.get('subscriptionDate',''))
+          && d.get('submittedAt',null) == request.time && d.get('lastSubmittedAt',null) == request.time
+        : d.get('submittedAt',null) == null && d.get('lastSubmittedAt',null) == null;
     }
 
     function submitted(d) {
@@ -80,7 +109,7 @@ service cloud.firestore {
     }
 
     function ownerEdit(before, after) {
-      return own(before.uid) && after.profile.email == request.auth.token.email
+      return own(before.uid) && after.profile.email == request.auth.token.email && ownerDates(before, after)
         && ((before.status in ['Brouillon', 'À corriger']
              && !after.docOK && !after.payOK
              && (after.status == 'Transmis'
@@ -157,7 +186,8 @@ service cloud.firestore {
       allow create: if own(request.resource.data.uid) && validDossier(request.resource.data)
         && request.resource.data.profile.email == request.auth.token.email
         && request.resource.data.version == 1
-        && request.resource.data.status in ['Brouillon', 'Transmis'] && noReview(request.resource.data);
+        && request.resource.data.status in ['Brouillon', 'Transmis'] && noReview(request.resource.data)
+        && createDates(request.resource.data);
 
       allow update: if validDossier(request.resource.data)
         && request.resource.data.uid == resource.data.uid

@@ -1,7 +1,7 @@
 import {
  auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged,
  watchAdmin, loadProfile, saveProfileData, watchRecords, loadRecords, decodeRecord, saveRecord,
- downloadAttachment, loadProfiles, loadAdminEvents, watchAdminEvents
+ downloadAttachment, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
 } from './firebase-service.js';
 
 
@@ -36,7 +36,7 @@ async function view(file) {
 }
 function fileRow(parent,f,remove){let r=el('p',f.name+' ');r.append(btn('Voir',()=>view(f)));if(remove)r.append(btn('Retirer',remove));parent.append(r)}function addFile(id){let row=document.createElement('div'),f=document.createElement('input');f.type='file';f.accept='image/jpeg,image/png,image/webp,.pdf';f.multiple=true;f.onchange=()=>{for(let file of f.files){let holder=document.createElement('div');holder.file=file;fileRow(holder,file,()=>holder.remove());$(id).append(holder)}row.remove()};row.append(f,btn('Annuler',()=>row.remove()));$(id).append(row)}function files(id){return [...$(id).children].map(x=>x.file).filter(Boolean)}function restore(id,fs){$(id).replaceChildren();for(let f of fs){let h=document.createElement('div');h.file=f;fileRow(h,f,()=>h.remove());$(id).append(h)}}function toggle(){$('old').classList.toggle('hide',$('type').value==='new');$('new').classList.toggle('hide',$('type').value==='old');calc()}function amount(){return Number($('paid').value.replace(/\D/g,''))||0}function calc(){let t=Number($('qty').value)*100000,m=$('paymode').value;$('paid').readOnly=m!=='other';$('paid').value=m==='total'?fmt(t):m==='other'?($('paid').value.replace(/\D/g,'')?fmt(amount()):''):'';$('total').textContent=money(t);$('balance').textContent=money(Math.max(0,t-amount()))}
 
-let stopRecords, stopAdmin, stopAudit, session = 0, saving = false, adminEvents=[], adminName='';
+let stopRecords, stopAdmin, stopAudit, stopProfiles, session = 0, saving = false, adminEvents=[], adminName='', allProfiles=[], expandedArchives=new Set();
 function setLogin() {
  $('landing').classList.add('hide');
  $('login').classList.remove('hide');
@@ -47,8 +47,9 @@ function setLogin() {
 
 function clearSession() {
  stopRecords?.();
- stopAdmin?.(); stopAudit?.();
- stopRecords = stopAdmin = stopAudit = undefined;
+ stopAdmin?.(); stopAudit?.(); stopProfiles?.();
+ stopRecords = stopAdmin = stopAudit = stopProfiles = undefined;
+ allProfiles=[]; expandedArchives.clear();
  adminEvents=[]; adminName=''; document.getElementById('connected-admin')?.remove();
  activeUid = null;
  records = [];
@@ -101,7 +102,7 @@ onAuthStateChanged(auth, async user => {
   activeUid = user.uid;
   $('login').classList.add('hide');
   $('app').classList.remove('hide');
-  if (ADMIN) {enterDirection(); stopAudit=watchAdminEvents(events=>{if(session===current){adminEvents=events;refreshAuditLabels();}}, error=>{if(session===current){adminEvents=[];refreshAuditLabels();alert('Journal administratif indisponible : '+error.message);}});}
+  if (ADMIN) {enterDirection(); stopProfiles=watchProfiles(profiles=>{if(session===current){allProfiles=profiles;render();}},error=>{if(session===current){allProfiles=[];render();alert('Registre des profils indisponible : '+error.message);}}); stopAudit=watchAdminEvents(events=>{if(session===current){adminEvents=events;refreshAuditLabels();}}, error=>{if(session===current){adminEvents=[];refreshAuditLabels();alert('Journal administratif indisponible : '+error.message);}});}
   else {
    $('profile').classList.remove('hide');
    render();
@@ -205,7 +206,7 @@ async function commit(record, previous) {
   const saved=await saveRecord(uid, record, previous);
   if(activeUid!==uid)return false;
   const index=records.findIndex(r=>r.id===saved.id);
-  if(index<0)records.push(saved);else if(records[index].version<=saved.version)records[index]=saved;
+  if(index<0)records.push(saved);else if(records[index].version<saved.version)records[index]=saved;
   render();
   if(!ADMIN && activeUid===uid && record.status!=='Annulé'){savedProfile=record.profile; refreshProfileBadge();}
   return true;
@@ -221,7 +222,18 @@ if (ADMIN) setLogin();
 
 function newSub(){started=true;editing=null;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());toggle();if($('sub').classList.contains('hide'))show('sub')}function profile(){$('fullname').value=$('firstname').value.trim()+' '+$('lastname').value.trim();$('welcome').textContent='Bienvenue, '+$('fullname').value;return Object.fromEntries(['fullname','firstname','lastname','birth','address','city','country','phone','email'].map(k=>[k,$(k).value.trim()]))}
 function validProfile(p){return profileFields.every(k=>p[k] && p[k].length<=(k==='address'?500:255)) && p.birth<=$('birth').max}
-function collect(){return {type:$('type').value,branch:$('branch').value,qty:Number($('qty').value),paid:amount(),paymode:$('paymode').value,entered:$('paid').value,proof:files($('type').value==='old'?'proof':'manualproof'),payment:files('payment'),profile:profile(),status:'Brouillon',docOK:false,payOK:false,reason:'',confirmation:null,sentAt:null,official:[]}}function conditions(r){return [['Coordonnées de l’actionnaire', ['firstname','lastname','birth','address','city','country','phone','email'].every(k=>r.profile[k].trim())&&r.profile.birth<=new Date().toISOString().slice(0,10)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.profile.email),r.profile.fullname],['Projet',r.branch,r.branch],['Nombre d’actions',Number.isSafeInteger(r.qty)&&r.qty<=100000000&&r.qty>0,fmt(r.qty)],['Montant déclaré payé',r.paymode&&r.entered!==''&&r.paid>0&&r.paid<=r.qty*100000,money(r.paid)],['Fiche de souscription (facultative)',true,r.proof],['Justificatifs de paiement (obligatoires)',r.payment.length>0,r.payment]]}function recap(parent,r){for(let [label,ok,value] of conditions(r)){let optional=label.includes('(facultative)');let a=el('article',(optional&&!value.length?'○ ':ok?'✓ ':'✗ ')+label);if(Array.isArray(value)){if(!value.length)a.append(el('p',optional?'Non fournie — pièce facultative':'Aucun justificatif fourni — pièce obligatoire'));value.forEach(f=>fileRow(a,f))}else a.append(el('p',value||'Non renseigné'));parent.append(a)}parent.append(el('p','Actions couvertes par le montant déclaré : '+Math.floor(r.paid/100000)+' / '+r.qty+' · Reste : '+money(Math.max(0,r.qty*100000-r.paid))))}function save(send){let r=collect();if(send){pending=r;const modify=$('summary').querySelector('button.alt');modify.textContent='Modifier';modify.onclick=()=>show('sub');$('send').textContent='Transmettre à l’administration';$('send').style.background='';$('checks').replaceChildren();recap($('checks'),r);$('send').disabled=!conditions(r).every(x=>x[1]);$('checks').append(el('p',$('send').disabled?'Dossier incomplet : corrigez les éléments manquants.':(r.proof.length?'Dossier prêt à transmettre.':'Dossier prêt à transmettre — bulletin à compléter.')));show('summary')}else{store(r)}}async function store(record) {
+function collect(){return {subscriptionDate:$('subscriptionDate').value,type:$('type').value,branch:$('branch').value,qty:Number($('qty').value),paid:amount(),paymode:$('paymode').value,entered:$('paid').value,proof:files($('type').value==='old'?'proof':'manualproof'),payment:files('payment'),profile:profile(),status:'Brouillon',docOK:false,payOK:false,reason:'',confirmation:null,sentAt:null,official:[]}}function conditions(r){return [['Coordonnées de l’actionnaire', ['firstname','lastname','birth','address','city','country','phone','email'].every(k=>r.profile[k].trim())&&r.profile.birth<=new Date().toISOString().slice(0,10)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.profile.email),r.profile.fullname],['Projet',r.branch,r.branch],['Date de souscription',validDate(r.subscriptionDate),displayDate(r.subscriptionDate)],['Nombre d’actions',Number.isSafeInteger(r.qty)&&r.qty<=100000000&&r.qty>0,fmt(r.qty)],['Montant déclaré payé',r.paymode&&r.entered!==''&&r.paid>0&&r.paid<=r.qty*100000,money(r.paid)],['Fiche de souscription (facultative)',true,r.proof],['Justificatifs de paiement (obligatoires)',r.payment.length>0,r.payment]]}function validDate(value){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;
+ const day=new Date(value+'T00:00:00Z');
+ return !Number.isNaN(day.getTime())&&day.toISOString().slice(0,10)===value&&value>='1900-01-01'&&value<=localToday();
+}
+function localToday(){const now=new Date();return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');}
+function displayDate(value){return value&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value.split('-').reverse().join('/'):'Non renseignée';}
+function displayTimestamp(value){return value?.toDate?value.toDate().toLocaleString('fr-FR',{timeZone:'Africa/Libreville'}):'Non enregistrée';}
+const subscriptionDate=document.createElement('input');subscriptionDate.type='date';subscriptionDate.id='subscriptionDate';subscriptionDate.min='1900-01-01';subscriptionDate.max=localToday();
+const subscriptionLabel=el('label','Date de souscription (date figurant sur le bulletin)');subscriptionLabel.append(subscriptionDate);
+$('branch').closest('label').after(subscriptionLabel,el('small','La date de transmission à l’administration est enregistrée automatiquement, séparément.'));
+function recap(parent,r){for(let [label,ok,value] of conditions(r)){let optional=label.includes('(facultative)');let a=el('article',(optional&&!value.length?'○ ':ok?'✓ ':'✗ ')+label);if(Array.isArray(value)){if(!value.length)a.append(el('p',optional?'Non fournie — pièce facultative':'Aucun justificatif fourni — pièce obligatoire'));value.forEach(f=>fileRow(a,f))}else a.append(el('p',value||'Non renseigné'));parent.append(a)}if(r.status!=='Brouillon'){parent.append(el('p','Première transmission à l’administration : '+displayTimestamp(r.submittedAt)+' (heure du Gabon)'));if(r.lastSubmittedAt?.toDate && (!r.submittedAt?.toDate || r.lastSubmittedAt.toMillis()!==r.submittedAt.toMillis()))parent.append(el('p','Dernière transmission : '+displayTimestamp(r.lastSubmittedAt)+' (heure du Gabon)'));}parent.append(el('p','Actions couvertes par le montant déclaré : '+Math.floor(r.paid/100000)+' / '+r.qty+' · Reste : '+money(Math.max(0,r.qty*100000-r.paid))))}function save(send){let r=collect();if(send){pending=r;const modify=$('summary').querySelector('button.alt');modify.textContent='Modifier';modify.onclick=()=>show('sub');$('send').textContent='Transmettre à l’administration';$('send').style.background='';$('checks').replaceChildren();recap($('checks'),r);$('send').disabled=!conditions(r).every(x=>x[1]);$('checks').append(el('p',$('send').disabled?'Dossier incomplet : corrigez les éléments manquants.':(r.proof.length?'Dossier prêt à transmettre.':'Dossier prêt à transmettre — bulletin à compléter.')));show('summary')}else{store(r)}}async function store(record) {
  if (saving) return;
  if (!validProfile(record.profile)) return alert('Complétez vos coordonnées avant d’enregistrer.');
  if (editing?.status === 'À corriger' && record.status === 'Brouillon') {
@@ -259,7 +271,7 @@ function edit(record) {
  if (!$('sub').classList.contains('hide')) $('sub').classList.add('hide');
  newSub();
  editing = record;
- for (const key of ['type','branch','qty','paymode','paid']) $(key).value = record[key];
+ for (const key of ['type','branch','qty','paymode','paid','subscriptionDate']) $(key).value = record[key]||'';
  restore(record.type==='old'?'proof':'manualproof',record.proof);
  restore('payment',record.payment);
  toggle();
@@ -332,21 +344,29 @@ function renderOwnSummary(rows){
  $('items').append(card);
 }
 function render(){
- const priorArchive=$('reviews').querySelector('[data-cancelled-archive]');if(priorArchive)archiveOpen=priorArchive.open;
+ for(const archive of $('reviews').querySelectorAll('[data-cancelled-archive]')){if(archive.open)expandedArchives.add(archive.dataset.cancelledArchive);else expandedArchives.delete(archive.dataset.cancelledArchive);}
  for(const a of $('items').querySelectorAll('details')){if(a._ownRecord){if(a.open)expandedOwn.add(a._ownRecord);else expandedOwn.delete(a._ownRecord);}}
  for(let g of $('reviews').querySelectorAll('details')){if(g._groupKey!==undefined){if(g.open)expandedGroups.add(g._groupKey);else expandedGroups.delete(g._groupKey)}if(g._record){if(g.open)expandedSubs.add(g._record);else expandedSubs.delete(g._record)}}
  $('items').replaceChildren();$('reviews').replaceChildren();$('stats').replaceChildren();
  let active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
- let stats=[['Actionnaires',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
+ let stats=[['Profils enregistrés',new Set([...allProfiles.map(p=>p.id),...records.map(r=>r.uid)]).size],['Actionnaires actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
  for(let [label,v] of stats){let tile=el('div','');tile.className='stat-tile';tile.append(el('small',label),el('strong',v));$('stats').append(tile)}
  let own=records.filter(r=>r.uid===activeUid);if(!ADMIN)renderOwnSummary(own);if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
  records.forEach(r=>{if(r.uid!==activeUid)return;let a=accordion(r.branch+' · '+r.qty+' actions · '+status(r));a._ownRecord=r.id;a.open=expandedOwn.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedOwn.add(r.id);else expandedOwn.delete(r.id)}};recap(a,r);if(['Brouillon','À corriger'].includes(r.status)||r.confirmation==='partial')a.append(btn('Modifier / compléter',()=>edit(r)));if(['Brouillon','Transmis','À corriger'].includes(r.status)&&!r.docOK&&!r.payOK)a.append(btn('Annuler ma déclaration',()=>removeRecord(r)));a.append(statusBox(r));if(r.sentAt)a.append(attestCard(r));$('items').append(a)});if(!ADMIN){$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){$('officialDocs').append(el('h3',r.branch),attestCard(r))}$('reviews').replaceChildren();$('stats').replaceChildren();return;}
- let submitted=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
- let groups=new Map();for(let r of submitted){let key=r.uid;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r)}
- for(let rs of groups.values()){let pr=rs[0].profile;if(!Object.values(pr).join(' ').toLowerCase().includes($('search').value.toLowerCase()))continue;
- let groupKey=rs[0].uid;let totals=new Map();for(let r of rs)if(r.status!=='Annulé')totals.set(r.branch,(totals.get(r.branch)||0)+r.qty);let short=[...totals].map(([b,q])=>b+' ('+fmt(q)+' action'+(q===1?'':'s')+')').join(' · ');let group=accordion(pr.fullname+(short?' · '+short:' · Dossiers annulés'));group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey)}};
- for(let k of ['birth','address','city','country','phone','email'])group.append(el('p',({birth:'Naissance',address:'Adresse',city:'Ville',country:'Pays',phone:'Téléphone',email:'E-mail'})[k]+' : '+pr[k]));
- for(let r of rs){let a=accordion(r.branch+' · '+status(r));a._record=r.id;a.open=expandedSubs.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedSubs.add(r.id);else expandedSubs.delete(r.id)}};recap(a,r);a.append(statusBox(r),auditBlock(r));
+ const submitted=records.filter(r=>r.status!=='Brouillon');
+ const groups=new Map();
+ for(const r of submitted){if(!groups.has(r.uid))groups.set(r.uid,{uid:r.uid,profile:r.profile,rows:[]});groups.get(r.uid).rows.push(r);}
+ for(const p of allProfiles){if(!groups.has(p.id))groups.set(p.id,{uid:p.id,profile:p,rows:[]});else groups.get(p.id).profile=p;}
+ for(const entry of [...groups.values()].sort(comparePeople)){
+ const {uid:groupKey,profile:pr,rows}=entry;
+ if(!Object.values(pr).join(' ').toLowerCase().includes($('search').value.toLowerCase()))continue;
+ const rs=rows.filter(r=>r.status!=='Annulé'),cancelled=rows.filter(r=>r.status==='Annulé');
+ const group=accordion(pr.fullname);group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey)}};
+ for(const k of ['birth','address','city','country','phone','email'])group.append(el('p',({birth:'Naissance',address:'Adresse',city:'Ville',country:'Pays',phone:'Téléphone',email:'E-mail'})[k]+' : '+pr[k]));
+ const totals=subscriptionSummary(rs),info=el('div','');info.className='demo-note';info.append(el('strong',totals.count+' souscription(s) active(s) · '+fmt(totals.qty)+' action(s) · '+money(totals.qty*100000)),el('p','Paiements confirmés : '+money(totals.confirmed)));
+ for(const [branch,p] of [...totals.projects].sort((a,b)=>a[0].localeCompare(b[0],'fr')))info.append(el('p',branch+' · '+fmt(p.qty)+' action(s) · '+money(p.qty*100000)));
+ group.append(info);
+ for(let r of rs){let a=accordion(r.branch+' · '+fmt(r.qty)+' action(s) · '+money(r.qty*100000)+' · '+status(r));a._record=r.id;a.open=expandedSubs.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedSubs.add(r.id);else expandedSubs.delete(r.id)}};recap(a,r);a.append(statusBox(r),auditBlock(r));
  if(r.status!=='Annulé'){let [docLab,doc]=checkLine('Documents contrôlés et conformes (bulletin signé compris)',r.docOK),[bankLab,bank]=checkLine('Encaissement vérifié auprès de la banque',r.payOK);a.append(el('h3','Contrôle Administration'),docLab,bankLab);
  a.append(btn('Enregistrer les vérifications',async()=>{if(doc.checked&&!r.proof.length)return alert('Bulletin signé manquant : confirmez un dossier partiel.');const next = { ...r, docOK:doc.checked, payOK:bank.checked };
  if (r.confirmation==='total' && (!next.docOK || !next.payOK)) {
@@ -369,15 +389,18 @@ function render(){
  a.append(upload);
  }
  a.append(btn('Annuler / doublon',()=>removeRecord(r)));}
- group.append(a)}$('reviews').append(group)}
- if(!$('reviews').children.length)$('reviews').append(el('p',submitted.length?'Aucun actionnaire correspondant.':'Aucun dossier actif transmis.'));
- const cancelled=records.filter(r=>r.status==='Annulé' && Object.values(r.profile).join(' ').toLowerCase().includes($('search').value.toLowerCase()));
+ group.append(a)}
  if(cancelled.length){
-  const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.dataset.cancelledArchive='true';archive.open=archiveOpen;
+  const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.dataset.cancelledArchive=groupKey;archive.open=expandedArchives.has(groupKey);
+  archive.ontoggle=()=>{if(archive.isConnected){if(archive.open)expandedArchives.add(groupKey);else expandedArchives.delete(groupKey);}};
   archive.append(el('p','Conservés pour la traçabilité, hors dossiers actifs, statistiques et export Excel.'));
-  for(const r of cancelled){const a=accordion(r.profile.fullname+' · '+r.branch+' · '+fmt(r.qty)+' action(s)');recap(a,r);a.append(statusBox(r),auditBlock(r));archive.append(a);}
-  $('reviews').append(archive);
+  for(const r of cancelled){const a=accordion(r.branch+' · '+fmt(r.qty)+' action(s) · Annulé');recap(a,r);a.append(statusBox(r),auditBlock(r));archive.append(a);}
+  group.append(archive);
  }
+ $('reviews').append(group);
+ }
+ if(!$('reviews').children.length)$('reviews').append(el('p',groups.size?'Aucun actionnaire correspondant.':'Aucun profil enregistré.'));
+
 }
 // Classeur Office Open XML natif, ZIP sans compression, sans bibliothèque ni connexion externe.
 function makeXlsx(sheets){
@@ -405,9 +428,9 @@ async function exportRegister(){
   rows.sort((a,b)=>comparePeople({uid:a.uid,profile:peopleByUid.get(a.uid)},{uid:b.uid,profile:peopleByUid.get(b.uid)})||a.branch.localeCompare(b.branch,'fr')||a.id.localeCompare(b.id));
   const people=[...peopleByUid].map(([uid,profile])=>({uid,profile})).sort(comparePeople);
   const personRows=people.map(({uid,profile:p})=>{const t=subscriptionSummary(rows.filter(r=>r.uid===uid));return [p.lastname,p.firstname,p.address,p.city,p.country,p.phone,p.email,t.count,t.qty,t.qty*100000,t.declared,t.confirmed,t.count===0?'Profil enregistré — aucune souscription active':t.confirmed>0?'Paiement confirmé (total ou partiel)':'En attente de confirmation bancaire'];});
-  const subRows=rows.map(r=>{const a=auditSummary(events,r.id);return [r.profile.fullname,r.profile.email,r.branch,r.qty,r.qty*100000,r.paid,r.payOK?r.paid:0,status(r),r.reason||'',r.confirmation||'',r.docOK?'Oui':'Non',r.payOK?'Oui':'Non',r.sentAt?new Date(r.sentAt).toLocaleString('fr-FR'):'',r.confirmation==='total'?(a.validation?.actorName||'Non enregistré'):'',r.sentAt?(a.envoi?.actorName||'Non enregistré'):''];});
-  const summary=[...new Set(rows.map(r=>r.branch))].sort((a,b)=>a.localeCompare(b,'fr')).map(b=>{const t=subscriptionSummary(rows.filter(r=>r.branch===b));return [b,t.qty,t.qty*100000,t.declared,t.confirmed];});
-  const blob=makeXlsx([['Actionnaires',['Nom','Prénom','Adresse','Ville','Pays','Téléphone','Email','Souscriptions actives','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Confirmé (FCFA)','Situation'],personRows],['Souscriptions',['Actionnaire','Email','Projet','Actions','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Confirmé (FCFA)','Statut','Motif','Confirmation du dossier','Documents conformes','Paiement vérifié','Documents officiels envoyés le','Validé par','Dernier envoi par'],subRows],['Synthèse',['Projet','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Montant confirmé (FCFA)'],summary]]);
+  const subRows=rows.map(r=>{const a=auditSummary(events,r.id);return [r.profile.fullname,r.profile.email,r.branch,displayDate(r.subscriptionDate),displayTimestamp(r.submittedAt),displayTimestamp(r.lastSubmittedAt),r.qty,r.qty*100000,r.paid,r.payOK?r.paid:0,status(r),r.reason||'',r.confirmation||'',r.docOK?'Oui':'Non',r.payOK?'Oui':'Non',r.sentAt?new Date(r.sentAt).toLocaleString('fr-FR'):'',r.confirmation==='total'?(a.validation?.actorName||'Non enregistré'):'',r.sentAt?(a.envoi?.actorName||'Non enregistré'):''];});
+  const summary=[...new Set(rows.map(r=>r.branch))].sort((a,b)=>a.localeCompare(b,'fr')).map(b=>{const t=subscriptionSummary(rows.filter(r=>r.branch===b));return [b,t.qty,t.qty*100000,t.declared,t.confirmed];});const totals=subscriptionSummary(rows);summary.push(['TOTAL',totals.qty,totals.qty*100000,totals.declared,totals.confirmed]);
+  const blob=makeXlsx([['Actionnaires',['Nom','Prénom','Adresse','Ville','Pays','Téléphone','Email','Souscriptions actives','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Confirmé (FCFA)','Situation'],personRows],['Souscriptions',['Actionnaire','Email','Projet','Date de souscription','Première transmission (heure Gabon)','Dernière transmission (heure Gabon)','Actions','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Confirmé (FCFA)','Statut','Motif','Confirmation du dossier','Documents conformes','Paiement vérifié','Documents officiels envoyés le','Validé par','Dernier envoi par'],subRows],['Synthèse',['Projet','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Montant confirmé (FCFA)'],summary]]);
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='SRPGE-registre.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
  }catch(error){alert('Export impossible : '+error.message);}
 }

@@ -1,4 +1,4 @@
-# SRPGE — Remise technique à Romanik
+# SRPGE — Remise technique à Romanic
 
 ## Situation au 9 décembre 2026
 - Dépôt : TaclarGabon/espace-actionnaires-srpge ; branche de recette : v1-recette-firebase.
@@ -19,7 +19,7 @@
 - Source : sortie terminal Firebase CLI et gcloud communiquée par Edan. Déploiement et lecture de la configuration CORS réussis. L'ouverture indépendante des deux URLs depuis les outils de ChatGPT n'a pas abouti (accès réseau indisponible) ; cela ne prouve pas une panne du site.
 - **Reste uniquement la recette fonctionnelle réelle avant décision de mise en production.** La configuration CORS et le déploiement temporaire ne sont plus à refaire. Ne pas utiliser de données réelles.
 
-### Fiche de validation à compléter par Romanik ou un testeur habilité
+### Fiche de validation à compléter par Romanic ou un testeur habilité
 
 | Contrôle | Statut |
 |---|---|
@@ -60,3 +60,7 @@ Le script vérifie la branche et le contenu du commit testé, copie uniquement l
 ## Retour de recette et correctif interface — 9 décembre 2026
 
 Edan confirme sur le serveur réel : connexion aux deux espaces, transmission de dossier et réception administration rapides, annulation visible côté actionnaire, confirmation administrative/document officiel disponible, export Excel réussi. Les fichiers sont récupérés mais le navigateur affichait les octets PDF en texte brut. Correctif commun aux deux espaces : identification par signature PDF/JPEG/PNG/WebP et création d'un Blob typé, refus des formats inconnus. Confirmation d'annulation explicite dans une boîte de dialogue ; dossiers annulés rangés dans une section repliée (aucune suppression), exclus des statistiques et de l'Excel comme auparavant. Souscriptions fermées à l'ouverture, état du dossier personnel vert après sauvegarde complète. Tests locaux de signatures (7 cas) et syntaxe JS effectués ; validation navigateur réelle du correctif après redéploiement nécessaire. Ne pas inscrire d'informations personnelles réelles pendant la recette. Le canal existant doit être mis à jour avec la procédure de redéploiement ci-dessus ; les règles de sécurité et main restent inchangées.
+
+## Dernières améliorations — préparation 9 décembre 2026
+
+Edan confirme les PDF lisibles dans les deux sens et n'a pas encore diffusé le lien à la Task Force. Corrections réunies dans v1-recette-firebase : confirmations de transmission, synthèse actionnaire, une ligne par profil (annulations à l'intérieur), dates de souscription saisies et horodatages serveur de transmission (première et dernière), journal d'administration et Excel groupé. Les dates historiques manquantes restent non renseignées. Les administrateurs voient le nom configuré dans admins/{uid}.name ou leur email authentifié. Aucune suppression définitive dans l'application : nettoyage des données fictives séparé et contrôlé avant production. Les brouillons et annulations sont exclus des statistiques actives. Les règles nouvelles exigent les événements administratifs atomiques et dates serveur. Le script recette/deployer.sh lance les tests isolés avant tout changement réel, puis publie uniquement les règles Firestore et le canal recette. En cas d'échec des tests aucune publication ; en cas d'échec après publication des règles, terminer le redéploiement et actualiser les pages, ne pas utiliser l'ancien client. Aucun changement de Storage, de facturation, de main ni de CORS (le domaine actuel est déjà autorisé). Les tests navigateur restent nécessaires.
