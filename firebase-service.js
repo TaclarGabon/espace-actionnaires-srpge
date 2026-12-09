@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, query, where,
-  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, runTransaction, serverTimestamp
+  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, updateDoc, runTransaction, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {
   getStorage, connectStorageEmulator, ref, uploadBytes, getBlob
@@ -177,3 +177,11 @@ export function decodeRecord(record) {
   }
   return result;
 }
+
+const activities=collection(db,'admin_activity');
+export const watchActivity=(next,error)=>onSnapshot(activities,{includeMetadataChanges:true},snap=>{if(!snap.metadata.hasPendingWrites&&!snap.metadata.fromCache)next(toRecords(snap));},error);
+export async function openActivity(uid,kind,dossierId=''){
+ const user=auth.currentUser;if(user?.uid!==uid)throw Error('Session modifiée');
+ const ref=doc(activities);await setDoc(ref,{uid,email:user.email,kind,dossierId,startedAt:serverTimestamp(),lastSeenAt:serverTimestamp(),endedAt:null});return ref.id;
+}
+export async function touchActivity(id,end=false){await updateDoc(doc(activities,id),end?{lastSeenAt:serverTimestamp(),endedAt:serverTimestamp()}:{lastSeenAt:serverTimestamp()});}

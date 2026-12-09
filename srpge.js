@@ -1,6 +1,6 @@
 import {
  auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged,
- watchAdmin, loadProfile, saveProfileData, watchRecords, loadRecords, decodeRecord, saveRecord,
+ watchActivity, openActivity, touchActivity, watchAdmin, loadProfile, saveProfileData, watchRecords, loadRecords, decodeRecord, saveRecord,
  downloadAttachment, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
 } from './firebase-service.js';
 
@@ -57,11 +57,28 @@ if(!ADMIN){
   forgot.disabled=true;try{await sendPasswordResetEmail(auth,email);$('loginerror').textContent='Si un compte correspond à cette adresse, consultez votre messagerie.';}catch(error){$('loginerror').textContent=error.code==='auth/user-not-found'?'Si un compte correspond à cette adresse, consultez votre messagerie.':'Impossible de traiter la demande pour le moment. Réessayez.';}finally{forgot.disabled=false;}
  });forgot.id='reset-password';$('registerbutton').before(forgot);setLoginMode('login');
 }
+let consolePage='dossiers',consoleSheet='people',gatewayOpened=false,adminActivity=[],stopActivity,activityTimer,sessionActivity=null,consultations=new Map(),activityGeneration=0,activityBusy=false;
+const consolePaths={dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 7v12h17l2-9H6l-3 9"/>',users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-3a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v3M16 5a3 3 0 0 1 0 6M18 14a4 4 0 0 1 3 4v2"/>',shield:'<path d="M12 3 3 7v5c0 5 5 8 9 10 4-2 9-5 9-10V7zM8 12l3 3 5-6"/>',sheet:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 12h8M8 16h8M12 12v7"/>',inbox:'<path d="M3 4h18l1 11v5H2v-5zM2 14h6l2 3h4l2-3h6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/>',file:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 15l3 3 5-6"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',x:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',all:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>'};const consoleIcon=k=>'<span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24">'+consolePaths[k]+'</svg></span>';
+
+const consoleStages=[{id:'todo',label:'À traiter',c:'#2165b0',t:'#edf5ff',icon:'inbox'},{id:'partial',label:'Partiels',c:'#ad690b',t:'#fff5e3',icon:'alert'},{id:'final',label:'À finaliser',c:'#7652ac',t:'#f4effc',icon:'file'},{id:'done',label:'Terminés',c:'#16784b',t:'#eaf7ef',icon:'check'},{id:'cancel',label:'Annulés',c:'#b13f47',t:'#fceff0',icon:'x'},{id:'all',label:'Tous',c:'#536a85',t:'#edf2f7',icon:'all'}];const consoleMenus=[['dashboard','Tableau de bord','dashboard'],['dossiers','Dossiers','folder'],['people','Actionnaires','users'],['admins','Administrateurs','shield'],['excel','Export Excel','sheet']];
+const ui=(tag,className,text)=>{const n=el(tag,text||'');if(className)n.className=className;return n;};
+function consoleIconNode(k){const n=ui('span');n.innerHTML=consoleIcon(k);return n;}
+function consoleTitle(title,sub){const h=ui('div','heading'),inner=ui('div');inner.append(ui('div','eyebrow','ESPACE ADMINISTRATION'),el('h1',title),ui('p','muted',sub));h.append(inner,ui('span','badge','RECETTE'));return h;}
+function consoleStageKey(r){const k=dossierBucket(r);return k==='finalize'?'final':k==='cancelled'?'cancel':k;}
+function consoleGroups(){const groups=new Map();for(const r of records.filter(r=>r.status!=='Brouillon')){if(!groups.has(r.uid))groups.set(r.uid,{uid:r.uid,profile:r.profile,rows:[]});groups.get(r.uid).rows.push(r);}for(const p of allProfiles){if(!groups.has(p.id))groups.set(p.id,{uid:p.id,profile:p,rows:[]});else groups.get(p.id).profile=p;}return groups;}
+function consoleGo(page){consolePage=page;$('sidebar').classList.remove('open');render();}
+function consoleInit(){
+ $('access-admin').onclick=()=>{gatewayOpened=true;setLogin();$('loginemail').focus();};
+ $('back-admin').onclick=()=>{gatewayOpened=false;$('loginform').reset();$('loginerror').textContent='';setLogin();};
+ $('preview-show').onclick=()=>{const p=$('loginpass');p.type=p.type==='password'?'text':'password';$('preview-show').textContent=p.type==='password'?'Afficher':'Masquer';};
+ window.toggleMenu=v=>$('sidebar').classList.toggle('open',v);
+}
 function setLogin() {
+ if(ADMIN){document.body.classList.add('admin-entry');$('admin-gateway').hidden=false;$('admin-welcome').hidden=gatewayOpened;$('login').hidden=!gatewayOpened;return;}
  $('landing').classList.add('hide');
  $('login').classList.remove('hide');
  document.body.classList.remove('gemini-home');
- if (ADMIN) $('login').querySelector('h2').textContent = 'Connexion — Administration';
+ // Administration uses the approved gateway.
  window.scrollTo(0, 0);
 }
 
@@ -69,7 +86,7 @@ function clearSession() {
  stopRecords?.();
  stopAdmin?.(); stopAudit?.(); stopProfiles?.();
  stopRecords = stopAdmin = stopAudit = stopProfiles = undefined;
- allProfiles=[]; expandedArchives.clear(); adminTab='todo';adminFilter='';adminEdits.clear();
+ allProfiles=[]; expandedArchives.clear(); adminTab='all';adminFilter='';adminEdits.clear();if(ADMIN){stopActivity?.();clearInterval(activityTimer);activityGeneration++;activityBusy=false;sessionActivity=null;consultations.clear();adminActivity=[];$('console-content').replaceChildren();$('admin-identity').textContent='';$('admin-avatar').textContent='—';consolePage='dossiers';}
  adminEvents=[]; adminName=''; document.getElementById('connected-admin')?.remove();
  activeUid = null;
  records = [];
@@ -120,9 +137,9 @@ onAuthStateChanged(auth, async user => {
  const activate = () => {
   if (session !== current || activeUid === user.uid) return;
   activeUid = user.uid;
-  $('login').classList.add('hide');
+  if(ADMIN){$('admin-gateway').hidden=true;document.body.classList.remove('admin-entry');}else $('login').classList.add('hide');
   $('app').classList.remove('hide');
-  if (ADMIN) {enterDirection(); stopProfiles=watchProfiles(profiles=>{if(session===current){allProfiles=profiles;render();}},error=>{if(session===current){allProfiles=[];render();alert('Registre des profils indisponible : '+error.message);}}); stopAudit=watchAdminEvents(events=>{if(session===current){adminEvents=events;refreshAuditLabels();}}, error=>{if(session===current){adminEvents=[];refreshAuditLabels();alert('Journal administratif indisponible : '+error.message);}});}
+  if (ADMIN) {enterDirection(); startActivity(user.uid); stopProfiles=watchProfiles(profiles=>{if(session===current){allProfiles=profiles;render();}},error=>{if(session===current){allProfiles=[];render();alert('Registre des profils indisponible : '+error.message);}}); stopAudit=watchAdminEvents(events=>{if(session===current){adminEvents=events;refreshAuditLabels();}}, error=>{if(session===current){adminEvents=[];refreshAuditLabels();alert('Journal administratif indisponible : '+error.message);}});}
   else {
    $('profile').classList.remove('hide');
    render();
@@ -201,6 +218,7 @@ async function saveProfile() {
 async function logout() {
  if (!confirm('Se déconnecter ? Les modifications non enregistrées seront perdues.')) return;
  try {
+  if(ADMIN)await finishActivity();
   await signOut(auth);
   location.reload();
  } catch (error) {
@@ -240,7 +258,7 @@ async function commit(record, previous) {
  }
 }
 
-if (ADMIN) setLogin();
+if (ADMIN) {consoleInit();setLogin();}
 
 function newSub(){started=true;editing=null;pending=null;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());toggle();if($('sub').classList.contains('hide'))show('sub')}function profile(){$('fullname').value=$('firstname').value.trim()+' '+$('lastname').value.trim();$('welcome').textContent='Bienvenue, '+$('fullname').value;return Object.fromEntries(['fullname','firstname','lastname','birth','address','city','country','phone','email'].map(k=>[k,$(k).value.trim()]))}
 function validProfile(p){return profileFields.every(k=>p[k] && p[k].length<=(k==='address'?500:255)) && p.birth<=$('birth').max}
@@ -332,7 +350,7 @@ function accordion(title){let d=document.createElement('details');d.append(el('s
  if(typeof dialog.showModal==='function'){dialog.showModal();keep.focus();}
  else{dialog.remove();if(confirm('Annuler définitivement cette déclaration active ? Le dossier restera archivé.'))void commit({...record,status:'Annulé',docOK:false,payOK:false,confirmation:null,reason:'',sentAt:null,official:[]},record);}
 }
-function enterDirection(){if(!ADMIN)return;expandedGroups.clear();expandedSubs.clear();$('reviews').replaceChildren();document.body.classList.add('direction-mode');document.querySelectorAll('.panel').forEach(e=>e.classList.add('hide'));$('direction').classList.remove('hide');$('search').value='';render();window.scrollTo(0,0)}
+function enterDirection(){if(!ADMIN)return;expandedGroups.clear();expandedSubs.clear();$('reviews').replaceChildren();$('direction').classList.remove('hide');$('search').value='';adminTab='all';consolePage='dossiers';render();window.scrollTo(0,0)}
 function status(r){if(['Annulé','Brouillon'].includes(r.status))return r.status;if(r.sentAt)return 'Dossier confirmé — document officiel disponible';if(r.confirmation==='total')return 'Dossier complet — contrôles confirmés';if(r.confirmation==='partial')return 'Dossier partiel — à compléter';if(r.status==='À corriger')return r.status;if(r.docOK&&r.payOK)return 'Contrôles enregistrés — confirmation à transmettre';if(r.payOK)return 'Paiement confirmé — documents à vérifier';return 'Transmis à l’administration — en attente de validation'}
 function missingItems(r){
  const issues=conditions(r).filter(([label,ok])=>!ok).map(([label])=>label);
@@ -363,22 +381,45 @@ function dossierBucket(r){
 }
 function rowsForTab(rows,tab){return rows.filter(r=>tab==='all'?r.status!=='Brouillon':dossierBucket(r)===tab);}
 function adminControls(groups){
- let area=$('admin-filters');if(!area){area=el('div','');area.id='admin-filters';$('search').before(area);}
- area.replaceChildren();
- const selected=el('select','');selected.setAttribute('aria-label','Sélectionner un actionnaire');const all=el('option','Tous les actionnaires');all.value='';selected.append(all);
- for(const entry of [...groups.values()].sort(comparePeople)){const o=el('option',entry.profile.fullname+' · '+entry.profile.email);o.value=entry.uid;selected.append(o);}
- if(adminFilter&&!groups.has(adminFilter))adminFilter='';selected.value=adminFilter;selected.onchange=()=>{adminFilter=selected.value;adminTab='all';$('search').value='';expandedGroups.clear();expandedSubs.clear();$('reviews').replaceChildren();render();};
- const label=el('label','Sélectionner un actionnaire');label.append(selected);area.append(label);
- const tabs=el('div','');tabs.style.cssText='display:flex;flex-wrap:wrap;gap:6px;margin:12px 0';
- for(const [key,name] of adminTabs){const count=key==='registered'?groups.size:key==='all'?groups.size:records.filter(r=>dossierBucket(r)===key).length;const button=btn(name+' ('+count+')',()=>{adminTab=key;expandedGroups.clear();expandedSubs.clear();expandedArchives.clear();$('reviews').replaceChildren();render();});button.setAttribute('aria-pressed',String(adminTab===key));if(adminTab===key){button.style.background='#3159a8';button.style.color='#fff';}tabs.append(button);}area.append(tabs);
- area.append(el('small','Les onglets de traitement comptent les dossiers ; Inscrits et Tous comptent les profils. Un actionnaire peut avoir plusieurs dossiers à des étapes différentes.'));
+ const scope=records.filter(r=>r.status!=='Brouillon'&&(!adminFilter||r.uid===adminFilter));if(adminFilter&&!groups.has(adminFilter))adminFilter='';
+ const root=$('console-content');root.replaceChildren();
+ $('nav').replaceChildren();for(const [id,label,ic] of consoleMenus){const button=ui('button',consolePage===id?'active':'');button.append(consoleIconNode(ic),document.createTextNode(label));button.onclick=()=>consoleGo(id);button.setAttribute('aria-current',consolePage===id?'page':'false');$('nav').append(button);}
+ $('crumb').textContent=consoleMenus.find(x=>x[0]===consolePage)[1];$('direction').classList.toggle('hide',consolePage!=='dossiers');
+ if(consolePage==='dashboard'){root.append(consoleTitle('Tableau de bord','Vue générale de l’activité SRPGE.'));const t=subscriptionSummary(records),metrics=ui('div','metrics');for(const [label,value] of [['Profils enregistrés',groups.size],['Dossiers actifs',t.count],['Actions déclarées',fmt(t.qty)],['Montant souscrit',money(t.qty*100000)],['Paiements confirmés',money(t.confirmed)],['Reste sur montants confirmés',money(t.qty*100000-t.confirmed)]]){const m=ui('div','metric');m.append(el('small',label),el('strong',value));metrics.append(m);}root.append(metrics);const columns=ui('div','financial'),left=ui('section','panel'),right=ui('section','panel');left.append(el('h2','Traitement des dossiers'));for(const st of consoleStages.filter(x=>x.id!=='all')){const row=ui('div','rowline'),button=ui('button','actionlink',st.label+' ›');button.style.color=st.c;button.onclick=()=>{adminFilter='';adminTab=st.id==='final'?'finalize':st.id==='cancel'?'cancelled':st.id;consoleGo('dossiers');};row.append(button,el('b',String(records.filter(r=>consoleStageKey(r)===st.id).length)));left.append(row);}right.append(el('h2','Souscriptions par projet'));for(const [name,v] of t.projects){const row=ui('div','rowline');row.append(el('span',name),el('b',money(v.qty*100000)));const bar=ui('div','bar'),fill=el('i','');fill.style.width=(t.qty?100*v.qty/t.qty:0)+'%';bar.append(fill);right.append(row,bar);}columns.append(left,right);root.append(columns);return;}
+ if(consolePage==='people'){root.append(consoleTitle('Actionnaires','Répertoire des profils enregistrés, indépendamment du statut de leurs dossiers.'));const panel=ui('section','panel'),head=ui('div','panelhead');head.append(el('h2','Profils enregistrés'),ui('span','muted',groups.size+' actionnaires'));panel.append(head);const list=ui('div','list');for(const entry of [...groups.values()].sort(comparePeople)){const c=ui('div','admincard'),name=entry.profile.fullname,t=subscriptionSummary(entry.rows),body=ui('div','stretch');body.append(el('b',name),ui('p','muted',t.count+' souscription(s) active(s) · '+t.qty+' action(s)'));const button=ui('button','button secondary','Voir les dossiers ›');button.onclick=()=>{adminFilter=entry.uid;adminTab='all';consoleGo('dossiers');};c.append(ui('div','avatar',name.split(' ').slice(0,2).map(x=>x[0]||'').join('').toUpperCase()),body,button);list.append(c);}panel.append(list);root.append(panel);return;}
+ if(consolePage==='admins'){renderActivityPage(root,groups);return;}
+ if(consolePage==='excel'){root.append(consoleTitle('Export Excel','Aperçu des trois feuilles du registre SRPGE.'));const panel=ui('section','panel'),head=ui('div','panelhead'),download=ui('button','button','Exporter le registre Excel');download.onclick=()=>void exportRegister();head.append(el('h2','Registre des souscriptions'),download);panel.append(head);const tabs=ui('div','sheetbuttons');for(const [id,label] of [['people','Actionnaires'],['subs','Souscriptions'],['sum','Synthèse']]){const b=ui('button',consoleSheet===id?'active':'',label);b.onclick=()=>{consoleSheet=id;render();};tabs.append(b);}panel.append(tabs);let headers,rows;const active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));if(consoleSheet==='people'){headers=['Actionnaire','Dossiers actifs','Actions','Souscrit','Confirmé'];rows=[...groups.values()].sort(comparePeople).map(g=>{const t=subscriptionSummary(g.rows);return [g.profile.fullname,t.count,t.qty,money(t.qty*100000),money(t.confirmed)];});}else if(consoleSheet==='subs'){headers=['Actionnaire','Projet','Date de souscription','Actions','Statut','Déclaré payé','Confirmé'];rows=active.slice().sort((a,b)=>comparePeople(a,b)).map(r=>[r.profile.fullname,r.branch,displayDate(r.subscriptionDate),r.qty,status(r),money(r.paid),money(r.payOK?r.paid:0)]);}else{headers=['Projet','Actions','Montant souscrit','Confirmé'];rows=[...new Set(active.map(r=>r.branch))].map(name=>{const t=subscriptionSummary(active.filter(r=>r.branch===name));return [name,t.qty,money(t.qty*100000),money(t.confirmed)];});}panel.append(consoleTable(headers,rows),ui('p','note','L’export réel contient toutes les colonnes du registre, dont les dates et les administrateurs responsables.'));root.append(panel);return;}
+ root.append(consoleTitle('Gestion des dossiers','Suivi des souscriptions par état de traitement.'));
+ const cards=ui('div','cards');const selectedKey=adminTab==='finalize'?'final':adminTab==='cancelled'?'cancel':adminTab;
+ for(const st of consoleStages){const button=ui('button','stage'+(selectedKey===st.id?' selected':''));button.style.setProperty('--c',st.c);button.style.setProperty('--tint',st.t);button.setAttribute('aria-pressed',String(selectedKey===st.id));const label=ui('span','stlabel');label.append(consoleIconNode(st.icon),document.createTextNode(st.label));button.append(label,ui('span','num',String(scope.filter(r=>st.id==='all'||consoleStageKey(r)===st.id).length)),ui('span','unit','Dossiers'));button.onclick=()=>{adminTab=st.id==='final'?'finalize':st.id==='cancel'?'cancelled':st.id;expandedGroups.clear();expandedSubs.clear();expandedArchives.clear();$('reviews').replaceChildren();render();};cards.append(button);}root.append(cards);
+ const filter=ui('div','filterbar'),left=ui('div'),control=ui('div','control'),label=el('label','Sélectionner un actionnaire'),select=el('select','');select.id='person';label.htmlFor=select.id;const all=el('option','Tous les actionnaires');all.value='';select.append(all);for(const g of [...groups.values()].sort((a,b)=>a.profile.fullname.localeCompare(b.profile.fullname,'fr'))){const o=el('option',g.profile.fullname);o.value=g.uid;select.append(o);}select.value=adminFilter;select.onchange=()=>{adminFilter=select.value;adminTab='all';expandedGroups.clear();expandedSubs.clear();expandedArchives.clear();$('reviews').replaceChildren();render();};left.append(el('b',adminFilter?'Dossiers de '+groups.get(adminFilter)?.profile.fullname:'Situation générale'),ui('p','muted',adminFilter?'Les compteurs affichent uniquement les dossiers de cet actionnaire.':'Les compteurs affichent les dossiers de tous les actionnaires.'));control.append(label,select);filter.append(left,control);root.append(filter);
+ const panel=ui('section','panel'),head=ui('div','panelhead'),visible=rowsForTab(scope,adminTab);head.append(el('h2',consoleStages.find(x=>x.id===selectedKey)?.label==='Tous'?'Tous les dossiers':consoleStages.find(x=>x.id===selectedKey)?.label||'Dossiers'),ui('span','muted',visible.length+' dossier(s) · '+new Set(visible.map(r=>r.uid)).size+' actionnaire(s)'));panel.append(head);root.append(panel);panel.append($('reviews'));
 }
-function showAdminIdentity(){
- if(!ADMIN)return;
- let node=document.getElementById('connected-admin');
- if(!node){node=el('p','');node.id='connected-admin';node.className='demo-note';$('direction').querySelector('.direction-top').after(node);}
- node.textContent='Administrateur connecté : '+adminName;
+function activityTime(t){return t?.toDate? t.toDate().toLocaleString('fr-FR',{timeZone:'Africa/Libreville'}):'—';}
+function activityMs(t){return t?.toMillis?t.toMillis():0;}
+function activityOnline(a){return !a.endedAt&&Date.now()-activityMs(a.lastSeenAt)<180000;}
+function durationLabel(a){const end=activityMs(a.endedAt)||(activityOnline(a)?Date.now():activityMs(a.lastSeenAt));const min=Math.max(0,Math.floor((end-activityMs(a.startedAt))/60000));return (min>=60?Math.floor(min/60)+' h ':'')+(min%60)+' min';}
+function activityName(a){return a.uid===activeUid?adminName:(adminEvents.find(e=>e.actorUid===a.uid)?.actorName||a.email);}
+function renderActivityPage(root,groups){
+ root.append(consoleTitle('Administrateurs','Présence, sessions et traçabilité des interventions.'));
+ const sessions=adminActivity.filter(a=>a.kind==='session').sort((a,b)=>activityMs(b.startedAt)-activityMs(a.startedAt)),people=new Map();
+ for(const a of sessions){if(!people.has(a.uid)||(!activityOnline(people.get(a.uid))&&activityOnline(a)))people.set(a.uid,a);}
+ const p=ui('section','panel');p.append(el('h2','Présence des administrateurs'));const list=ui('div','list');
+ for(const a of people.values()){const card=ui('div','admincard'),body=ui('div','stretch'),name=activityName(a),online=activityOnline(a);body.append(el('b',name),ui('p','muted','Connexion : '+activityTime(a.startedAt)+' · Dernière activité détectée : '+activityTime(a.lastSeenAt)),ui('p','muted',(online?'Session en cours : ':a.endedAt?'Dernière session : ':'Dernière session estimée : ')+durationLabel(a)));card.append(ui('div','avatar',name.slice(0,2).toUpperCase()),body,ui('span',online?'status-good':'status-bad',online?'● En ligne (activité récente)':'● Hors ligne'));list.append(card);}
+ if(!people.size)list.append(ui('p','muted','Aucune session enregistrée.'));p.append(list);root.append(p);
+ const h=ui('section','panel');h.append(el('h2','Historique des sessions'),ui('p','muted','Heure du Gabon · Depuis l’activation de cette fonctionnalité'),consoleTable(['Administrateur','Connexion','Déconnexion','Durée'],sessions.map(a=>[activityName(a),activityTime(a.startedAt),a.endedAt?activityTime(a.endedAt):activityOnline(a)?'En cours':activityTime(a.lastSeenAt)+' (estimée)',durationLabel(a)])));root.append(h);
+ const c=ui('section','panel');c.append(el('h2','Suivi des consultations de dossiers'),consoleTable(['Administrateur','Dossier','Ouverture','Fermeture','Durée'],adminActivity.filter(a=>a.kind==='consultation').sort((a,b)=>activityMs(b.startedAt)-activityMs(a.startedAt)).map(a=>{const r=records.find(r=>r.id===a.dossierId);return [activityName(a),r?r.profile.fullname+' · '+r.branch:'Dossier non disponible',activityTime(a.startedAt),a.endedAt?activityTime(a.endedAt):activityOnline(a)?'En cours':activityTime(a.lastSeenAt)+' (estimée)',durationLabel(a)];})),ui('p','note','Présence estimée par signal périodique ; une fermeture ou une coupure peut produire une fin estimée. La durée d’ouverture ne mesure pas le travail effectif. Aucun verrou exclusif : le contrôle de version protège les enregistrements.'));root.append(c);
 }
+async function startActivity(uid){const gen=++activityGeneration;stopActivity=watchActivity(list=>{if(gen!==activityGeneration)return;adminActivity=list;if(consolePage==='admins')render();},error=>{console.warn('Suivi administratif indisponible',error.code);});try{const id=await openActivity(uid,'session');if(gen!==activityGeneration)return;sessionActivity=id;activityTimer=setInterval(()=>void heartbeat(),60000);}catch(e){console.warn('Session non enregistrée',e.code);}}
+async function heartbeat(){if(activityBusy||!activeUid||!sessionActivity)return;activityBusy=true;try{await Promise.allSettled([touchActivity(sessionActivity),...Array.from(consultations.values()).filter(x=>x.id).map(x=>touchActivity(x.id))]);if(consolePage==='admins')render();}finally{activityBusy=false;}}
+function syncConsultations(){if(!ADMIN||!activeUid||!sessionActivity)return;const uid=activeUid,gen=activityGeneration,wanted=new Set();if(consolePage==='dossiers')for(const a of $('reviews').querySelectorAll('details')){if(a._record&&a.open&&a.parentElement.closest('details')?.open)wanted.add(a._record);}
+ for(const [key,item] of consultations){if(!wanted.has(key)){consultations.delete(key);if(item.id)void touchActivity(item.id,true).catch(()=>{});}}
+ for(const key of wanted){if(consultations.has(key))continue;const item={id:null};consultations.set(key,item);void openActivity(uid,'consultation',key).then(id=>{if(gen===activityGeneration&&consultations.get(key)===item)item.id=id;else if(auth.currentUser?.uid===uid)void touchActivity(id,true).catch(()=>{});}).catch(()=>{if(consultations.get(key)===item)consultations.delete(key);});}
+}
+async function finishActivity(){clearInterval(activityTimer);const ids=[sessionActivity,...[...consultations.values()].map(x=>x.id)].filter(Boolean);consultations.clear();sessionActivity=null;await Promise.race([Promise.allSettled(ids.map(id=>touchActivity(id,true))),new Promise(resolve=>setTimeout(resolve,2000))]);}
+
+function consoleTable(headers,rows){const wrap=ui('div','tablewrap'),table=el('table',''),head=el('thead',''),tr=el('tr','');for(const h of headers)tr.append(el('th',h));head.append(tr);const body=el('tbody','');for(const row of rows){const line=el('tr','');for(const v of row)line.append(el('td',String(v??'')));body.append(line);}table.append(head,body);wrap.append(table);return wrap;}
+function showAdminIdentity(){if(!ADMIN)return;$('admin-identity').textContent=adminName;$('admin-avatar').textContent=adminName.split(/[ .@]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('');$('admin-name').value=adminName;}
 function auditSummary(events,id){
  const sorted=events.filter(e=>e.dossierId===id).sort((a,b)=>b.version-a.version);
  return {validation:sorted.find(e=>e.action==='validation'),envoi:sorted.find(e=>e.action==='envoi'),last:sorted[0]};
@@ -429,15 +470,15 @@ function render(){
  for(const entry of [...groups.values()].sort(comparePeople)){
  const {uid:groupKey,profile:pr,rows}=entry;
  if(adminFilter&&groupKey!==adminFilter)continue;
- const visible=rowsForTab(rows,adminTab);if(!['all','registered'].includes(adminTab)&&!visible.length)continue;
+ if(consolePage!=='dossiers')continue;
+ const visible=rowsForTab(rows,adminTab);if(!visible.length)continue;
  if(!Object.values(pr).join(' ').toLowerCase().includes($('search').value.toLowerCase()))continue;
  const rs=adminTab==='registered'?[]:visible.filter(r=>r.status!=='Annulé'),cancelled=adminTab==='registered'?[]:visible.filter(r=>r.status==='Annulé');
- const group=accordion(pr.fullname);group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey)}};
+ const group=accordion('');const top=group.querySelector('summary'),sm=ui('div','summary-main'),se=ui('div','summary-end'),vt=subscriptionSummary(visible);sm.append(el('b',pr.fullname),el('small',visible.length+' dossier(s) dans cette rubrique'));se.append(document.createTextNode(vt.qty+' action(s) actives'),el('br',''),ui('span','smalltext',money(vt.qty*100000)));top.append(sm,se);group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey);syncConsultations();}};
  for(const k of ['birth','address','city','country','phone','email'])group.append(el('p',({birth:'Naissance',address:'Adresse',city:'Ville',country:'Pays',phone:'Téléphone',email:'E-mail'})[k]+' : '+pr[k]));
- const totals=subscriptionSummary(rows),info=el('div','');info.className='demo-note';info.append(el('strong',totals.count+' souscription(s) active(s) · '+fmt(totals.qty)+' action(s) · '+money(totals.qty*100000)),el('p','Paiements confirmés : '+money(totals.confirmed)));
- for(const [branch,p] of [...totals.projects].sort((a,b)=>a[0].localeCompare(b[0],'fr')))info.append(el('p',branch+' · '+fmt(p.qty)+' action(s) · '+money(p.qty*100000)));
- group.append(info);
- for(let r of rs){let a=accordion(r.branch+' · '+fmt(r.qty)+' action(s) · '+money(r.qty*100000)+' · '+status(r));a._record=r.id;a.open=expandedSubs.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedSubs.add(r.id);else expandedSubs.delete(r.id)}};recap(a,r);a.append(paymentDetail(r),statusBox(r),auditBlock(r));
+ const totals=subscriptionSummary(visible),info=ui('div','totals');for(const [label,val] of [['Souscriptions actives affichées',totals.count],['Montant souscrit',money(totals.qty*100000)],['Paiements confirmés',money(totals.confirmed)]]){const x=el('div','');x.append(el('span',label),el('b',String(val)));info.append(x);}
+ const groupBody=ui('div','details-body');for(const child of [...group.children].slice(1))groupBody.append(child);groupBody.append(info);group.append(groupBody);
+ for(let r of rs){let a=accordion('');a.className='record';const top=a.querySelector('summary'),sm=ui('div','summary-main'),st=consoleStages.find(x=>x.id===consoleStageKey(r)),pill=ui('span','pill',st.label);pill.style.setProperty('--c',st.c);pill.style.setProperty('--tint',st.t);sm.append(el('b',r.branch),el('small',displayDate(r.subscriptionDate)+' · '+fmt(r.qty)+' action(s) · '+money(r.qty*100000)));top.append(sm,pill);a._record=r.id;a.open=expandedSubs.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedSubs.add(r.id);else expandedSubs.delete(r.id);syncConsultations();}};recap(a,r);a.append(paymentDetail(r),statusBox(r),auditBlock(r));
  if(r.status!=='Annulé'){let [docLab,doc]=checkLine('Documents contrôlés et conformes (bulletin signé compris)',r.docOK),[bankLab,bank]=checkLine('Encaissement vérifié auprès de la banque',r.payOK);a.append(el('h3','Contrôle Administration'),docLab,bankLab);
  const draft=adminEdits.get(r.id),stale=!!draft&&draft.version!==r.version;
  if(stale){adminEdits.delete(r.id);const warning=el('p','⚠ Ce dossier a changé. Les anciennes saisies non enregistrées ne sont pas appliquées. Vérifiez la nouvelle version.');warning.style.color='#946200';a.append(warning);}
@@ -468,17 +509,17 @@ function render(){
  a.append(upload);
  }
  a.append(btn('Annuler / doublon',()=>removeRecord(r)));}
- group.append(a)}
+ const body=ui('div','details-body');for(const child of [...a.children].slice(1))body.append(child);a.append(body);groupBody.append(a)}
  if(cancelled.length){
   const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.dataset.cancelledArchive=groupKey;archive.open=expandedArchives.has(groupKey);
   archive.ontoggle=()=>{if(archive.isConnected){if(archive.open)expandedArchives.add(groupKey);else expandedArchives.delete(groupKey);}};
   archive.append(el('p','Conservés pour la traçabilité, hors dossiers actifs, statistiques et export Excel.'));
   for(const r of cancelled){const a=accordion(r.branch+' · '+fmt(r.qty)+' action(s) · Annulé');recap(a,r);a.append(statusBox(r),auditBlock(r));archive.append(a);}
-  group.append(archive);
+  groupBody.append(archive);
  }
  $('reviews').append(group);
  }
- if(!$('reviews').children.length)$('reviews').append(el('p',groups.size?'Aucun dossier correspondant dans cette rubrique.':'Aucun profil enregistré.'));
+ if(!$('reviews').children.length)$('reviews').append(ui('div','empty',groups.size?'Aucun dossier dans cette rubrique.':'Aucun profil enregistré.'));syncConsultations();
 
 }
 // Classeur Office Open XML natif, ZIP sans compression, sans bibliothèque ni connexion externe.

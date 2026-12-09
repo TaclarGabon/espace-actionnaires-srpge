@@ -55,5 +55,21 @@ try {
  await assertFails(setDoc(ref(a,'correct'),{...resend,submittedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(ref(a,'correct'),resend));
  const resaved=(await getDoc(ref(a,'correct'))).data();assert.equal(resaved.submittedAt.toMillis(),saved.submittedAt.toMillis());
+
+ const act=(db,id)=>doc(db,'admin_activity',id);
+ const activity={uid:'adminA',email:'a@example.test',kind:'session',dossierId:'',startedAt:serverTimestamp(),lastSeenAt:serverTimestamp(),endedAt:null};
+ await assertFails(setDoc(act(a,'bad'),{...activity,uid:'owner',email:'owner@example.test'}));
+ await assertFails(setDoc(act(adm,'forged'),{...activity,uid:'adminB'}));
+ await assertFails(setDoc(act(adm,'old'),{...activity,startedAt:Timestamp.fromMillis(0)}));
+ await assertSucceeds(setDoc(act(adm,'session'),activity));
+ await assertFails(getDoc(act(a,'session')));
+ await assertSucceeds(getDoc(act(adm2,'session')));
+ await assertFails(setDoc(act(adm2,'session'),{lastSeenAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(setDoc(act(adm,'session'),{lastSeenAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(setDoc(act(adm,'session'),{lastSeenAt:serverTimestamp(),endedAt:serverTimestamp()},{merge:true}));
+ await assertFails(setDoc(act(adm,'session'),{endedAt:null,lastSeenAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(setDoc(act(adm,'visit'),{...activity,kind:'consultation',dossierId:'dossier1'}));
+ await assertFails(setDoc(act(adm,'missing'),{...activity,kind:'consultation',dossierId:'missing'}));
+ console.log('OK: présence, identité, dates serveur, isolation et clôture des sessions.');
  console.log('OK: règles dates, profils, isolation, journal atomique, anciens dossiers, retransmission.');
 } finally {await env.cleanup();}

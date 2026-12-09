@@ -161,6 +161,29 @@ service cloud.firestore {
         && e.confirmation == after.confirmation && e.docOK == after.docOK && e.payOK == after.payOK;
     }
 
+    // Journal de présence séparé ; aucune modification des dossiers financiers.
+    match /admin_activity/{id} {
+      allow get, list: if admin();
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['uid','email','kind','dossierId','startedAt','lastSeenAt','endedAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.kind in ['session','consultation']
+        && request.resource.data.dossierId is string
+        && ((request.resource.data.kind == 'session' && request.resource.data.dossierId == '')
+          || (request.resource.data.kind == 'consultation'
+          && exists(/databases/$(database)/documents/dossiers/$(request.resource.data.dossierId))
+          && get(/databases/$(database)/documents/dossiers/$(request.resource.data.dossierId)).data.status != 'Brouillon'))
+        && request.resource.data.startedAt == request.time
+        && request.resource.data.lastSeenAt == request.time
+        && request.resource.data.endedAt == null;
+      allow update: if admin() && resource.data.uid == request.auth.uid
+        && resource.data.endedAt == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenAt','endedAt'])
+        && request.resource.data.lastSeenAt == request.time
+        && (request.resource.data.endedAt == null || request.resource.data.endedAt == request.time);
+    }
+
     match /admin_events/{eventId} {
       allow get, list: if admin();
       allow create: if admin() && validEvent(eventId, request.resource.data);
