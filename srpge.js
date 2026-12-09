@@ -5,12 +5,22 @@ import {
 } from './firebase-service.js';
 
 
-const $=id=>document.getElementById(id);const ADMIN = document.documentElement.dataset.role==='admin';let records=[],editing=null,pending=null,activeUid=null,expandedGroups=new Set(),expandedSubs=new Set();const fmt=n=>Number(n).toLocaleString('fr-FR').replace(/\u202f/g,' ');const money=n=>fmt(n)+' FCFA';const el=(tag,t)=>{let x=document.createElement(tag);x.textContent=t;return x};function btn(t,fn){let b=el('button',t);b.type='button';b.className='alt';b.onclick=fn;return b}function show(id){let was=!$(id).classList.contains('hide');document.querySelectorAll('.panel').forEach(e=>e.classList.add('hide'));if(!was)$(id).classList.remove('hide')} function openSub(){if(!$('sub').classList.contains('hide'))show('sub');else if(!started)newSub();else show('sub')} let started=false;async function view(file) {
+const $=id=>document.getElementById(id);const ADMIN = document.documentElement.dataset.role==='admin';let records=[],editing=null,pending=null,activeUid=null,expandedGroups=new Set(),expandedSubs=new Set(),expandedOwn=new Set(),archiveOpen=false,savedProfile=null;const fmt=n=>Number(n).toLocaleString('fr-FR').replace(/\u202f/g,' ');const money=n=>fmt(n)+' FCFA';const el=(tag,t)=>{let x=document.createElement(tag);x.textContent=t;return x};function btn(t,fn){let b=el('button',t);b.type='button';b.className='alt';b.onclick=fn;return b}function show(id){let was=!$(id).classList.contains('hide');document.querySelectorAll('.panel').forEach(e=>e.classList.add('hide'));if(!was){if(id==='list'){expandedOwn.clear();$('items').querySelectorAll('details').forEach(d=>d.open=false)}$(id).classList.remove('hide')}} function openSub(){if(!$('sub').classList.contains('hide'))show('sub');else if(!started)newSub();else show('sub')} let started=false;function attachmentMime(bytes) {
+ const starts = signature => signature.every((v,i)=>bytes[i]===v);
+ if (starts([37,80,68,70,45])) return 'application/pdf';
+ if (starts([137,80,78,71,13,10,26,10])) return 'image/png';
+ if (starts([255,216,255])) return 'image/jpeg';
+ if (starts([82,73,70,70]) && bytes[8]===87 && bytes[9]===69 && bytes[10]===66 && bytes[11]===80) return 'image/webp';
+ return null;
+}
+async function view(file) {
  const popup = window.open('about:blank', '_blank');
  if (popup) popup.opener = null;
  try {
   const blob = file instanceof File ? file : await downloadAttachment(file);
-  const url = URL.createObjectURL(blob);
+  const mime = attachmentMime(new Uint8Array(await blob.slice(0,12).arrayBuffer()));
+  if (!mime) throw Error('Format non reconnu : utilisez un PDF, JPEG, PNG ou WebP valide.');
+  const url = URL.createObjectURL(new Blob([blob], {type:mime}));
   if (popup && !popup.closed) popup.location.href = url;
   else {
    const link = document.createElement('a');
@@ -41,6 +51,7 @@ function clearSession() {
  stopRecords = stopAdmin = undefined;
  activeUid = null;
  records = [];
+ expandedGroups.clear(); expandedSubs.clear(); expandedOwn.clear(); archiveOpen=false; savedProfile=null;
  editing = pending = null;
  started = false;
  $('app').classList.add('hide');
@@ -51,9 +62,19 @@ function clearSession() {
  for (const key of profileFields) $(key).value = '';
  $('subform').reset();
  $('welcome').textContent = '';
+ refreshProfileBadge();
 }
 
 const profileFields = ['firstname','lastname','birth','address','city','country','phone','email','fullname'];
+const profileNav = !ADMIN ? document.querySelector('#app nav button') : null;
+function refreshProfileBadge(){
+ if(!profileNav)return;
+ const complete=!!savedProfile && validProfile(savedProfile) && profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k]);
+ profileNav.textContent=complete?'✓ 1. Mon dossier — complet / modifier':'1. Compléter mon dossier';
+ profileNav.style.background=complete?'#176b44':'';
+ profileNav.style.color=complete?'#fff':'';
+}
+for(const key of profileFields.filter(k=>k!=='fullname'))$(key).addEventListener('input',refreshProfileBadge);
 $('birth').max = new Date().toISOString().slice(0, 10);
 
 async function sessionError(message) {
@@ -108,6 +129,7 @@ onAuthStateChanged(auth, async user => {
   if (session !== current) return;
   for (const key of profileFields) $(key).value = saved?.[key] || '';
   $('email').value = user.email;
+  savedProfile=saved||null; refreshProfileBadge();
   $('welcome').textContent = saved?.fullname ? 'Bienvenue, ' + saved.fullname : 'Bienvenue';
   activate();
  } catch (error) {
@@ -145,7 +167,7 @@ async function saveProfile() {
  saving = true;
  try {
   await saveProfileData(uid, data);
-  if (activeUid === uid) newSub();
+  if (activeUid === uid) {savedProfile=data; refreshProfileBadge(); newSub();}
  } catch (error) {
   alert('Enregistrement impossible : ' + error.message);
  } finally {
@@ -178,7 +200,9 @@ async function commit(record, previous) {
  if (!activeUid || saving) return false;
  saving = true;
  try {
-  await saveRecord(activeUid, record, previous);
+  const uid=activeUid;
+  await saveRecord(uid, record, previous);
+  if(!ADMIN && activeUid===uid && record.status!=='Annulé'){savedProfile=record.profile; refreshProfileBadge();}
   return true;
  } catch (error) {
   alert('Enregistrement impossible : ' + error.message);
@@ -224,10 +248,29 @@ function edit(record) {
  toggle();
 }
 function accordion(title){let d=document.createElement('details');d.append(el('summary',title));return d}function removeRecord(record) {
- if (confirm('Annuler cette déclaration ? Elle restera dans l’historique.')) {
-  void commit({ ...record, status:'Annulé', docOK:false, payOK:false,
-   confirmation:null, reason:'', sentAt:null, official:[] }, record);
- }
+ if(saving || document.getElementById('cancel-confirmation'))return;
+ const dialog=document.createElement('dialog');
+ dialog.id='cancel-confirmation';
+ dialog.style.cssText='max-width:min(440px,85vw);border:1px solid #c8d4e4;border-radius:12px;padding:20px;color:#1d2e43';
+ const title=el('h3','Confirmer l’annulation du dossier');
+ title.id='cancel-title';
+ dialog.setAttribute('aria-labelledby',title.id);
+ dialog.append(title,el('p',record.branch+' · '+fmt(record.qty)+' action(s)'));
+ dialog.append(el('p','Ce dossier sera retiré des dossiers actifs et conservé dans les dossiers annulés. Les contrôles et les documents officiels associés ne seront plus affichés comme validés.'));
+ const keep=btn('Non, conserver le dossier',()=>dialog.close('keep'));
+ const confirmButton=btn('Oui, annuler le dossier',()=>dialog.close('cancel-dossier'));
+ confirmButton.style.cssText='background:#a12727;color:#fff';
+ dialog.append(keep,confirmButton);
+ dialog.addEventListener('close',()=>{
+  const confirmed=dialog.returnValue==='cancel-dossier';
+  dialog.remove();
+  if(confirmed && activeUid && records.some(r=>r.id===record.id && r.version===record.version)){
+   void commit({...record,status:'Annulé',docOK:false,payOK:false,confirmation:null,reason:'',sentAt:null,official:[]},record);
+  }else if(confirmed && activeUid){alert('Le dossier a changé. Actualisez et recommencez.');}
+ },{once:true});
+ document.body.append(dialog);
+ if(typeof dialog.showModal==='function'){dialog.showModal();keep.focus();}
+ else{dialog.remove();if(confirm('Annuler définitivement cette déclaration active ? Le dossier restera archivé.'))void commit({...record,status:'Annulé',docOK:false,payOK:false,confirmation:null,reason:'',sentAt:null,official:[]},record);}
 }
 function enterDirection(){if(!ADMIN)return;expandedGroups.clear();expandedSubs.clear();$('reviews').replaceChildren();document.body.classList.add('direction-mode');document.querySelectorAll('.panel').forEach(e=>e.classList.add('hide'));$('direction').classList.remove('hide');$('search').value='';render();window.scrollTo(0,0)}
 function status(r){if(['Annulé','Brouillon'].includes(r.status))return r.status;if(r.sentAt)return 'Dossier confirmé — document officiel disponible';if(r.confirmation==='total')return 'Dossier complet — contrôles confirmés';if(r.confirmation==='partial')return 'Dossier partiel — à compléter';if(r.status==='À corriger')return r.status;if(r.docOK&&r.payOK)return 'Contrôles enregistrés — confirmation à transmettre';if(r.payOK)return 'Paiement confirmé — documents à vérifier';return 'Transmis à l’administration — en attente de validation'}
@@ -235,15 +278,16 @@ function statusBox(r){let box=el('div','');box.className='status-box '+(r.sentAt
 function attestCard(r){let a=el('div','');a.className='attestation-document';a.append(el('h3','Documents officiels transmis par la SRPGE'));for(let f of r.official||[])fileRow(a,f);return a}
 function checkLine(label,checked){let lab=el('label',label);lab.className='check-line';let input=document.createElement('input');input.type='checkbox';input.checked=checked;lab.prepend(input);return [lab,input]}
 function render(){
+ const priorArchive=$('reviews').querySelector('[data-cancelled-archive]');if(priorArchive)archiveOpen=priorArchive.open;
+ for(const a of $('items').querySelectorAll('details')){if(a._ownRecord){if(a.open)expandedOwn.add(a._ownRecord);else expandedOwn.delete(a._ownRecord);}}
  for(let g of $('reviews').querySelectorAll('details')){if(g._groupKey!==undefined){if(g.open)expandedGroups.add(g._groupKey);else expandedGroups.delete(g._groupKey)}if(g._record){if(g.open)expandedSubs.add(g._record);else expandedSubs.delete(g._record)}}
  $('items').replaceChildren();$('reviews').replaceChildren();$('stats').replaceChildren();
  let active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
  let stats=[['Actionnaires',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
  for(let [label,v] of stats){let tile=el('div','');tile.className='stat-tile';tile.append(el('small',label),el('strong',v));$('stats').append(tile)}
  let own=records.filter(r=>r.uid===activeUid);if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
- records.forEach(r=>{if(r.uid!==activeUid)return;let a=accordion(r.branch+' · '+r.qty+' actions · '+status(r));a.open=own.length===1||!!r.sentAt;recap(a,r);if(['Brouillon','À corriger'].includes(r.status)||r.confirmation==='partial')a.append(btn('Modifier / compléter',()=>edit(r)));if(['Brouillon','Transmis','À corriger'].includes(r.status)&&!r.docOK&&!r.payOK)a.append(btn('Annuler ma déclaration',()=>removeRecord(r)));a.append(statusBox(r));if(r.sentAt)a.append(attestCard(r));$('items').append(a)});if(!ADMIN){$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){$('officialDocs').append(el('h3',r.branch),attestCard(r))}$('reviews').replaceChildren();$('stats').replaceChildren();return;}
- let submitted=records.filter(r=>r.status!=='Brouillon');
- if(!submitted.length){$('reviews').append(el('p','Aucun dossier transmis.'));return}
+ records.forEach(r=>{if(r.uid!==activeUid)return;let a=accordion(r.branch+' · '+r.qty+' actions · '+status(r));a._ownRecord=r.id;a.open=expandedOwn.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedOwn.add(r.id);else expandedOwn.delete(r.id)}};recap(a,r);if(['Brouillon','À corriger'].includes(r.status)||r.confirmation==='partial')a.append(btn('Modifier / compléter',()=>edit(r)));if(['Brouillon','Transmis','À corriger'].includes(r.status)&&!r.docOK&&!r.payOK)a.append(btn('Annuler ma déclaration',()=>removeRecord(r)));a.append(statusBox(r));if(r.sentAt)a.append(attestCard(r));$('items').append(a)});if(!ADMIN){$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){$('officialDocs').append(el('h3',r.branch),attestCard(r))}$('reviews').replaceChildren();$('stats').replaceChildren();return;}
+ let submitted=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
  let groups=new Map();for(let r of submitted){let key=r.uid;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r)}
  for(let rs of groups.values()){let pr=rs[0].profile;if(!Object.values(pr).join(' ').toLowerCase().includes($('search').value.toLowerCase()))continue;
  let groupKey=rs[0].uid;let totals=new Map();for(let r of rs)if(r.status!=='Annulé')totals.set(r.branch,(totals.get(r.branch)||0)+r.qty);let short=[...totals].map(([b,q])=>b+' ('+fmt(q)+' action'+(q===1?'':'s')+')').join(' · ');let group=accordion(pr.fullname+(short?' · '+short:' · Dossiers annulés'));group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey)}};
@@ -261,7 +305,14 @@ function render(){
  if(r.confirmation==='total'&&r.docOK&&r.payOK){a.append(el('h3','Documents officiels SRPGE'),el('p','Joindre les documents établis et signés par la SRPGE (confirmation de souscription, attestation de pouvoir, etc.). Aucun document officiel n’est généré par l’outil.'));let f=document.createElement('input');f.type='file';f.accept='application/pdf,image/jpeg,image/png,image/webp';f.multiple=true;f.setAttribute('aria-label','Joindre des documents officiels');a.append(f);if(r.sentAt)a.append(attestCard(r));let send=el('button','Transmettre les documents officiels');send.type='button';send.className='send-attestation';send.onclick=async()=>{if(!f.files.length)return alert('Joignez au moins un document officiel.');await commit({...r,official:[...r.official,...f.files],sentAt:new Date().toISOString(),status:'Documents officiels envoyés'},r)};a.append(send)}
  a.append(btn('Annuler / doublon',()=>removeRecord(r)));}
  group.append(a)}$('reviews').append(group)}
- if(!$('reviews').children.length)$('reviews').append(el('p','Aucun actionnaire correspondant.'));
+ if(!$('reviews').children.length)$('reviews').append(el('p',submitted.length?'Aucun actionnaire correspondant.':'Aucun dossier actif transmis.'));
+ const cancelled=records.filter(r=>r.status==='Annulé' && Object.values(r.profile).join(' ').toLowerCase().includes($('search').value.toLowerCase()));
+ if(cancelled.length){
+  const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.dataset.cancelledArchive='true';archive.open=archiveOpen;
+  archive.append(el('p','Conservés pour la traçabilité, hors dossiers actifs, statistiques et export Excel.'));
+  for(const r of cancelled){const a=accordion(r.profile.fullname+' · '+r.branch+' · '+fmt(r.qty)+' action(s)');recap(a,r);a.append(statusBox(r));archive.append(a);}
+  $('reviews').append(archive);
+ }
 }
 // Classeur Office Open XML natif, ZIP sans compression, sans bibliothèque ni connexion externe.
 function makeXlsx(sheets){

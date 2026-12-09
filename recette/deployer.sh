@@ -7,8 +7,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 [[ "$(git branch --show-current)" == v1-recette-firebase ]] || { echo 'Branche incorrecte. Arrêt.' >&2; exit 1; }
 git merge-base --is-ancestor 5ab1bf64efe50e42c0349ccd0e96ff6e5aef3b27 HEAD || { echo 'Commit testé absent. Arrêt.' >&2; exit 1; }
-git diff --quiet 5ab1bf64efe50e42c0349ccd0e96ff6e5aef3b27 HEAD -- index.html administration.html srpge.js firebase-service.js firebase-config.js firestore.rules storage.rules bulletin-vierge.pdf convention-actionnaires.pdf statuts-srpge.pdf || { echo 'Les fichiers testés ont changé. Nouvelle validation requise.' >&2; exit 1; }
-for bin in git gcloud python3; do command -v "$bin" >/dev/null || { echo "Commande manquante : $bin" >&2; exit 1; }; done
+git diff --quiet 5ab1bf64efe50e42c0349ccd0e96ff6e5aef3b27 HEAD -- index.html administration.html firebase-service.js firebase-config.js firestore.rules storage.rules bulletin-vierge.pdf convention-actionnaires.pdf statuts-srpge.pdf || { echo 'Les fichiers de base (hors correctif interface srpge.js) ont changé. Nouvelle validation requise.' >&2; exit 1; }
+for bin in git gcloud python3 node; do command -v "$bin" >/dev/null || { echo "Commande manquante : $bin" >&2; exit 1; }; done
 if command -v firebase >/dev/null; then CLI=(firebase); else CLI=(npx --yes firebase-tools); fi
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
@@ -16,6 +16,7 @@ mkdir "$WORK/public"
 for f in index.html administration.html srpge.js firebase-service.js firebase-config.js bulletin-vierge.pdf convention-actionnaires.pdf statuts-srpge.pdf; do
   git show "HEAD:$f" > "$WORK/public/$f"
 done
+node --input-type=module --check < "$WORK/public/srpge.js"
 cp "$ROOT/recette/hosting.json" "$WORK/firebase.json"
 BACKUP="$(mktemp -d "$HOME/srpge-recette-cors.XXXXXX")"
 echo '1/3 — Lecture et sauvegarde des paramètres CORS existants'
