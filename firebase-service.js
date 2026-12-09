@@ -43,7 +43,7 @@ const identityRef = uid => doc(db, 'srpge_identity', uid);
 export const loadIdentity = async uid => (await getDocFromServer(identityRef(uid))).data() || null;
 export async function saveProfileData(uid, profile, identity) {
  if(auth.currentUser?.uid!==uid||adminPage)throw Error('Session non autorisée.');
- const batch=writeBatch(db);batch.set(users(uid),profile);
+ const batch=writeBatch(db);batch.set(users(uid),{...profile,registrationComplete:true});
  batch.set(identityRef(uid),{type:identity.type,number:identity.number});
  await batch.commit();
 }
@@ -176,9 +176,7 @@ export async function saveRecord(uid, record, previous) {
       });
     }
     transaction.set(pointer, data);
-    if (!adminPage && record.status !== 'Annulé') {
-      transaction.set(users(uid), data.profile);
-    }
+    // Le profil est enregistré uniquement par saveProfileData, jamais par un dossier.
   });
   // The committed document contains resolved server timestamps. A failed read must not undo the successful write.
   try {const saved=await getDocFromServer(pointer);if(saved.exists())return decodeRecord({...saved.data(),id:pointer.id});} catch (_) {}

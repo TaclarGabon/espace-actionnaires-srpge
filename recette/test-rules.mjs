@@ -17,7 +17,20 @@ try {
   await setDoc(doc(c.firestore(),'admins','adminA'),{role:'admin',name:'Administrateur A'});
   await setDoc(doc(c.firestore(),'admins','adminB'),{role:'admin'});
  });
- await assertSucceeds(setDoc(doc(a,'srpge_users','owner'),profile));
+ // Un compte Auth sans profil ne peut ni s’inscrire seul, ni transmettre.
+ const reg=doc(a,'srpge_users','owner'),ident=doc(a,'srpge_identity','owner');
+ await assertFails(setDoc(reg,profile));
+ await assertFails(setDoc(reg,{...profile,registrationComplete:true}));
+ await assertFails(setDoc(ref(a,'unregistered'),draft));
+ assert.equal((await getDocs(collection(adm,'srpge_users'))).size,0);
+ const registration=writeBatch(a);
+ registration.set(reg,{...profile,registrationComplete:true});
+ registration.set(ident,{type:'passport',number:'TEST-INSCRIPTION'});
+ await assertSucceeds(registration.commit());
+ assert.equal((await getDoc(reg)).data().registrationComplete,true);
+ await assertFails(setDoc(ref(a,'fakeProfile'),{...draft,profile:{...profile,firstname:'Autre'}}));
+ await assertFails(setDoc(ref(a,'fakeMarker'),{...draft,profile:{...profile,registrationComplete:true}}));
+ await assertFails(setDoc(doc(b,'srpge_users','other'),{...profile,email:'other@example.test',registrationComplete:true}));
  await assertFails(getDoc(doc(b,'srpge_users','owner')));
  await assertSucceeds(getDocs(collection(adm,'srpge_users')));
  await assertFails(getDocs(collection(b,'srpge_users')));
