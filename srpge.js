@@ -91,6 +91,13 @@ function shareRecord(r,expanded,editable){const d=accordion('');d.className='sub
  if(r.reason){const note=el('p','Message Administration : '+r.reason);note.className='notice';detail.append(note);}
  if(editable){const body=el('div','');body.className='record-body';recap(body,r);if(['Brouillon','À corriger'].includes(r.status)||r.confirmation==='partial')body.append(btn('Modifier / compléter',()=>edit(r)));if(['Brouillon','Transmis','À corriger'].includes(r.status)&&!r.docOK&&!r.payOK)body.append(btn('Annuler ma déclaration',()=>removeRecord(r)));body.append(statusBox(r));if(r.sentAt)body.append(attestCard(r));detail.append(body);}
  d.append(detail);return d;}
+function compareSubscriptionDate(a,b){
+ const date=r=>typeof r.subscriptionDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.subscriptionDate)?r.subscriptionDate:'';
+ const first=date(a),second=date(b);
+ if(first!==second)return second.localeCompare(first);
+ const time=r=>r.submittedAt?.toMillis?.()??0;
+ return time(b)-time(a)||String(a.id??'').localeCompare(String(b.id??''));
+}
 function renderShareDashboard(rows){if(ADMIN)return;shareIdentity();const root=$('share-dash-items');for(const d of root.querySelectorAll('details')){if(d._dashRecord){if(d.open)shareDashExpanded.add(d._dashRecord);else shareDashExpanded.delete(d._dashRecord);}}
  const t=subscriptionSummary(rows),metrics=$('share-metrics');metrics.replaceChildren();for(const [label,value,k] of [['Souscriptions actives',t.count,'layers'],['Actions',fmt(t.qty),'user'],['Montant souscrit',money(t.qty*100000),'money'],['Paiements confirmés',money(t.confirmed),'check']]){const card=el('div',''),pic=el('div',''),body=el('div','');card.className='metric';pic.className='pic';pic.innerHTML=shareIcon(k);body.append(el('small',label),el('strong',String(value)));card.append(pic,body);metrics.append(card);}
  root.replaceChildren();for(const r of rows.filter(r=>!['Brouillon','Annulé'].includes(r.status))){const d=shareRecord(r,shareDashExpanded,false);d._dashRecord=r.id;root.append(d);}if(!root.children.length){const empty=el('div','Aucune souscription active.');empty.className='panel empty';root.append(empty);}
@@ -440,7 +447,7 @@ function syncConsultations(){if(!ADMIN||!activeUid||!sessionActivity)return;cons
 async function finishActivity(){clearInterval(activityTimer);const ids=[sessionActivity,...[...consultations.values()].map(x=>x.id)].filter(Boolean);consultations.clear();sessionActivity=null;await Promise.race([Promise.allSettled(ids.map(id=>touchActivity(id,true))),new Promise(resolve=>setTimeout(resolve,2000))]);}
 
 function consoleTable(headers,rows){const wrap=ui('div','tablewrap'),table=el('table',''),head=el('thead',''),tr=el('tr','');for(const h of headers)tr.append(el('th',h));head.append(tr);const body=el('tbody','');for(const row of rows){const line=el('tr','');for(const v of row)line.append(el('td',String(v??'')));body.append(line);}table.append(head,body);wrap.append(table);return wrap;}
-function showAdminIdentity(){if(!ADMIN)return;$('admin-identity').textContent=adminName;$('admin-avatar').textContent=adminName.split(/[ .@]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('');$('admin-name').value=adminName;}
+function showAdminIdentity(){if(!ADMIN)return;$('admin-identity').textContent=adminName;$('admin-avatar').textContent=adminName.split(/[ .@]+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('');}
 function auditSummary(events,id){
  const sorted=events.filter(e=>e.dossierId===id).sort((a,b)=>b.version-a.version);
  return {validation:sorted.find(e=>e.action==='validation'),envoi:sorted.find(e=>e.action==='envoi'),last:sorted[0]};
@@ -481,7 +488,7 @@ function render(){
  let active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
  let stats=[['Profils enregistrés',new Set([...allProfiles.map(p=>p.id),...records.map(r=>r.uid)]).size],['Actionnaires actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
  for(let [label,v] of stats){let tile=el('div','');tile.className='stat-tile';tile.append(el('small',label),el('strong',v));$('stats').append(tile)}
- let own=records.filter(r=>r.uid===activeUid);if(!ADMIN){renderShareDashboard(own);renderOwnSummary(own);}if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
+ let own=records.filter(r=>r.uid===activeUid).sort(compareSubscriptionDate);if(!ADMIN){renderShareDashboard(own);renderOwnSummary(own);}if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
  for(const r of own){if(ADMIN)break;const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;$('items').append(d);}if(!ADMIN){$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){$('officialDocs').append(el('h3',r.branch),attestCard(r))}$('reviews').replaceChildren();$('stats').replaceChildren();return;}
  const submitted=records.filter(r=>r.status!=='Brouillon');
  const groups=new Map();
