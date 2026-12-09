@@ -3,10 +3,38 @@
 ## Situation au 9 décembre 2026
 - Dépôt : TaclarGabon/espace-actionnaires-srpge ; branche de recette : v1-recette-firebase.
 - Code fonctionnel de référence : 5ab1bf64efe50e42c0349ccd0e96ff6e5aef3b27. Codex rapporte la réussite des tests sur émulateurs et Chromium (authentification, isolation UID, droits administration, brouillon, envoi, correction, documents, compression, export Excel). Aucun test réel n'est attesté à ce stade.
-- Les règles Firestore et Storage de ce commit ont été publiées dans la console selon Edan. Le rôle Firebase Rules Firestore Service Agent du compte de service Storage a été confirmé. CORS était vide lors de la consultation Cloud Shell.
+- Les règles Firestore et Storage de ce commit ont été publiées dans la console selon Edan. Le rôle Firebase Rules Firestore Service Agent du compte de service Storage a été confirmé. CORS était vide avant le déploiement ; sa mise à jour est confirmée ci-dessous.
 - Les deux interfaces et la logique métier restent inchangées. Ce complément ajoute uniquement la préparation Hosting et la procédure de recette. Ne pas fusionner main, ni déployer en production.
 
-## Une seule commande dans Cloud Shell (Google authentifié)
+## Déploiement confirmé — 9 décembre 2026
+
+**Ne pas relancer le déploiement : le script a terminé les trois étapes avec succès.**
+
+- Actionnaires : https://srpge-actionnaires--recette-14kq3yda.web.app/
+- Administration : https://srpge-actionnaires--recette-14kq3yda.web.app/administration.html
+- Canal : recette ; site : srpge-actionnaires ; version Hosting : 525d7723c82571de.
+- Expiration : 8 janvier 2027, 01:13:20 UTC.
+- CORS : origine HTTPS exacte ci-dessus ; GET et HEAD ; Content-Type ; maxAgeSeconds 3600.
+- Sauvegarde CORS avant opération : null (aucune règle). Journal et sauvegarde conservés dans le dossier Cloud Shell srpge-recette-cors.vn2vd6.
+- Source : sortie terminal Firebase CLI et gcloud communiquée par Edan. Déploiement et lecture de la configuration CORS réussis. L'ouverture indépendante des deux URLs depuis les outils de ChatGPT n'a pas abouti (accès réseau indisponible) ; cela ne prouve pas une panne du site.
+- **Reste uniquement la recette fonctionnelle réelle avant décision de mise en production.** La configuration CORS et le déploiement temporaire ne sont plus à refaire. Ne pas utiliser de données réelles.
+
+### Fiche de validation à compléter par Romanik ou un testeur habilité
+
+| Contrôle | Statut |
+|---|---|
+| Déploiement Firebase Hosting | Confirmé par CLI |
+| CORS limité au domaine de recette | Confirmé par gcloud |
+| Ouverture des deux interfaces dans un navigateur | À vérifier |
+| Connexion actionnaire et profil | À vérifier |
+| Brouillon, transmission et synchronisation entre appareils | À vérifier |
+| Dépôt et lecture de pièces fictives | À vérifier |
+| Refus de lecture des dossiers/pièces d'un autre actionnaire | À vérifier |
+| Accès administration réservé aux UID habilités | À vérifier |
+| Correction, validation, retour de document officiel fictif | À vérifier |
+| Export Excel et consultation des documents | À vérifier |
+
+## Procédure de redéploiement (uniquement si nécessaire)
 Depuis le projet SRPGE, exécuter :
 
 ```bash
@@ -26,5 +54,5 @@ Le script vérifie la branche et le contenu du commit testé, copie uniquement l
 ## Traçabilité
 - Les tests émulateurs sont rapportés par Codex ; ils ne constituent pas une validation du backend distant.
 - La recette Hosting utilise le projet Firebase cible, non un backend isolé ; n'y mettre aucune donnée réelle.
-- Le script et la configuration Hosting sont nouveaux et nécessitent une première exécution réelle. Si le déploiement réussit mais CORS échoue, le canal peut exister : conserver le journal local et ne pas annoncer une recette opérationnelle avant correction.
+- La première exécution du script a réussi. Le canal est déployé ; la validation fonctionnelle du backend réel reste ouverte.
 - Le document admins/{uid} existant doit rester associé au véritable compte administrateur. Les données historiques IndexedDB ne sont pas migrées.
