@@ -8,7 +8,7 @@
 
 ## Déploiement confirmé — 9 décembre 2026
 
-**Ne pas relancer le déploiement : le script a terminé les trois étapes avec succès.**
+**Déploiement initial réussi. La nouvelle version préparée ci-dessous nécessite une mise à jour coordonnée par le script de recette.**
 
 - Actionnaires : https://srpge-actionnaires--recette-14kq3yda.web.app/
 - Administration : https://srpge-actionnaires--recette-14kq3yda.web.app/administration.html
@@ -17,7 +17,7 @@
 - CORS : origine HTTPS exacte ci-dessus ; GET et HEAD ; Content-Type ; maxAgeSeconds 3600.
 - Sauvegarde CORS avant opération : null (aucune règle). Journal et sauvegarde conservés dans le dossier Cloud Shell srpge-recette-cors.vn2vd6.
 - Source : sortie terminal Firebase CLI et gcloud communiquée par Edan. Déploiement et lecture de la configuration CORS réussis. L'ouverture indépendante des deux URLs depuis les outils de ChatGPT n'a pas abouti (accès réseau indisponible) ; cela ne prouve pas une panne du site.
-- **Reste uniquement la recette fonctionnelle réelle avant décision de mise en production.** La configuration CORS et le déploiement temporaire ne sont plus à refaire. Ne pas utiliser de données réelles.
+- **Reste la publication contrôlée des dernières améliorations et leur recette fonctionnelle réelle avant décision de mise en production.** La configuration CORS et le déploiement temporaire ne sont plus à refaire. Ne pas utiliser de données réelles.
 
 ### Fiche de validation à compléter par Romanic ou un testeur habilité
 
@@ -41,7 +41,7 @@ Depuis le projet SRPGE, exécuter :
 DIR=$(mktemp -d) && git clone --depth 50 --single-branch --branch v1-recette-firebase https://github.com/TaclarGabon/espace-actionnaires-srpge.git "$DIR" && bash "$DIR/recette/deployer.sh"
 ```
 
-Le script vérifie la branche et le contenu du commit testé, copie uniquement les huit fichiers nécessaires dans un dossier temporaire, déploie sur le canal Hosting recette (expiration 30 jours), récupère son URL réelle et ajoute cette origine précise aux règles CORS existantes après sauvegarde. Il affiche les deux liens et le résultat CORS. Il s'arrête sur erreur. Il n'exécute pas firebase deploy, ne republie pas les règles et ne touche ni main, ni IAM, ni la facturation. Si Firebase CLI n'est pas authentifié, une autorisation Google peut être requise. Aucun token ni clé privée à communiquer. Le canal est accessible à quiconque possède son URL, mais les données sont protégées par Auth et les règles : utiliser exclusivement des comptes et fichiers fictifs. Les PDF statiques déjà présents dans le dépôt sont accessibles publiquement ; confirmer leur diffusion avec la SRPGE. Le script ne téléverse pas le bulletin intelligent historique non raccordé ni les fichiers techniques. Des frais d'usage Firebase restent possibles.
+Le script actualisé vérifie la branche et les fichiers de base, teste les nouvelles règles sur l'émulateur local demo-srpge, puis uniquement si ces tests réussissent publie les règles Firestore et met à jour le canal Hosting recette (expiration 30 jours). Il s'arrête sur erreur. Il ne touche ni main, ni IAM, ni Storage, ni CORS, ni la facturation. Si la publication Firestore réussit mais Hosting échoue, l'ancien client administratif ne peut plus enregistrer les validations ; terminer le déploiement avant de reprendre les essais. Si Firebase CLI n'est pas authentifié, une autorisation Google peut être requise. Aucun token ni clé privée à communiquer. Le canal est accessible à quiconque possède son URL, mais les données sont protégées par Auth et les règles : utiliser exclusivement des comptes et fichiers fictifs. Les PDF statiques déjà présents dans le dépôt sont accessibles publiquement ; confirmer leur diffusion avec la SRPGE. Le script ne téléverse pas le bulletin intelligent historique non raccordé ni les fichiers techniques. Des frais d'usage Firebase restent possibles.
 
 ## Recette réelle — une seule séquence
 1. Ouvrir les liens affichés. Créer deux comptes actionnaires fictifs distincts ; vérifier un mot de passe erroné et le refus de l'administration pour un actionnaire. Ouvrir l'administration avec le compte Firebase déjà enregistré dans admins/{uid}.
