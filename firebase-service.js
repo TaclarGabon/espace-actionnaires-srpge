@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, connectAuthEmulator,
-  createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, query, where,
@@ -27,7 +27,7 @@ if (emulator) {
   connectStorageEmulator(storage, '127.0.0.1', 9199);
 }
 
-export { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged };
+export { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged };
 const users = uid => doc(db, 'srpge_users', uid);
 const dossiers = collection(db, 'dossiers');
 const dossiersFor = uid => query(dossiers, adminPage

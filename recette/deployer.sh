@@ -3,32 +3,17 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 [[ "$(git branch --show-current)" == v1-recette-firebase ]] || { echo 'Branche incorrecte'; exit 1; }
-git merge-base --is-ancestor 0314feafaee025196e6a9dafa41c76a8d0256251 HEAD
-# Ne pas accepter de changements des fichiers sensibles hors périmètre.
-git diff --quiet 0314feafaee025196e6a9dafa41c76a8d0256251 HEAD -- index.html administration.html firebase-config.js firebase.json storage.rules bulletin-vierge.pdf convention-actionnaires.pdf statuts-srpge.pdf recette/hosting.json
-for bin in node npm java git; do command -v "$bin" >/dev/null || { echo "Commande manquante : $bin"; exit 1; }; done
+git merge-base --is-ancestor 3992c41b0b68031ff0a518ee494b6970e20b7446 HEAD
+git diff --quiet 3992c41b0b68031ff0a518ee494b6970e20b7446 HEAD -- firestore.rules storage.rules firebase.json firebase-config.js index.html administration.html recette/hosting.json bulletin-vierge.pdf convention-actionnaires.pdf statuts-srpge.pdf || { echo 'Fichiers protégés modifiés : validation requise.'; exit 1; }
+for bin in node git; do command -v "$bin" >/dev/null || { echo "Commande manquante : $bin"; exit 1; }; done
 if command -v firebase >/dev/null; then CLI=(firebase); else CLI=(npx --yes firebase-tools); fi
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
-mkdir "$WORK/public" "$WORK/test"
+mkdir "$WORK/public"
 for file in index.html administration.html srpge.js firebase-service.js firebase-config.js bulletin-vierge.pdf convention-actionnaires.pdf statuts-srpge.pdf; do git show "HEAD:$file" > "$WORK/public/$file"; done
-git show HEAD:firestore.rules > "$WORK/test/firestore.rules"
-git show HEAD:firestore.rules > "$WORK/firestore.rules"
-git show HEAD:recette/test-rules.mjs > "$WORK/test/test-rules.mjs"
 node --input-type=module --check < "$WORK/public/srpge.js"
 node --input-type=module --check < "$WORK/public/firebase-service.js"
-node --check "$WORK/test/test-rules.mjs"
-printf '%s\n' '{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"port":8080},"ui":{"enabled":false},"singleProjectMode":true}}' > "$WORK/test/firebase.json"
-echo '1/3 — Tests de sécurité isolés (demo-srpge ; aucune donnée réelle)'
-(cd "$WORK/test"; npm install --no-audit --no-fund --save-exact firebase@11.10.0 @firebase/rules-unit-testing@4.0.1; "${CLI[@]}" emulators:exec --only firestore --project demo-srpge 'node test-rules.mjs')
-echo '2/3 — Publication des seules règles Firestore après réussite des tests'
-python3 - "$ROOT/recette/hosting.json" "$WORK/firebase.json" <<'PY'
-import json,sys
-data=json.load(open(sys.argv[1]))
-data['firestore']={'rules':'firestore.rules'}
-json.dump(data,open(sys.argv[2],'w'))
-PY
-(cd "$WORK"; "${CLI[@]}" deploy --only firestore:rules --project srpge-actionnaires --non-interactive)
-echo '3/3 — Mise à jour du canal de recette existant (pas de production)'
+cp recette/hosting.json "$WORK/firebase.json"
+echo 'Actualisation du canal recette — interface uniquement, sans publication des règles'
 (cd "$WORK"; "${CLI[@]}" hosting:channel:deploy recette --project srpge-actionnaires --expires 30d --non-interactive)
-echo 'Succès. Actualisez les deux pages. Aucune suppression, aucun changement Storage, IAM, facturation ou main.'
+echo 'Succès. Actualisez les deux pages. Aucune modification des règles, données, CORS, facturation ou main.'
