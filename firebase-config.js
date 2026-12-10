@@ -1,8 +1,8 @@
 export const firebaseConfig = {
-  apiKey: "AIzaSyBPkdDSMSEG5gkx5ZdxlQfvLDNr5AVOCUU",
-  authDomain: "srpge-actionnaires.firebaseapp.com",
-  projectId: "srpge-actionnaires",
-  storageBucket: "srpge-actionnaires.firebasestorage.app",
-  messagingSenderId: "515589931184",
-  appId: "1:515589931184:web:9c5547f099eff67ed03b75"
+  apiKey: "AIzaSyDyqoPg-WN2Oo3H1wp96IQ-7O7D2LExdoI",
+  authDomain: "srpge-production.firebaseapp.com",
+  projectId: "srpge-production",
+  storageBucket: "srpge-production.firebasestorage.app",
+  messagingSenderId: "1019384454792",
+  appId: "1:1019384454792:web:d768e368e94aff5b7c093d"
 };
