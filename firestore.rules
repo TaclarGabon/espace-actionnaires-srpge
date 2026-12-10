@@ -265,8 +265,12 @@ service cloud.firestore {
       allow update: if validDossier(request.resource.data)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.version == resource.data.version + 1
+        // Une intervention administrative comporte obligatoirement son journal atomique.
+        // Si un compte cumule les rôles, choisir une seule branche évite d'évaluer
+        // ownerEdit puis adminEdit et de dépasser la limite de 1000 expressions.
         && (request.auth != null && request.auth.uid == resource.data.uid
-          ? (ownerEdit(resource.data, request.resource.data) || (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)))
+          && !existsAfter(/databases/$(database)/documents/admin_events/$(id + '_' + string(request.resource.data.version)))
+          ? ownerEdit(resource.data, request.resource.data)
           : (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)));
     }
   }
