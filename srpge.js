@@ -577,6 +577,10 @@ function groupActivityRows(rows){
  for(const a of rows){if(!grouped.has(a.uid))grouped.set(a.uid,[]);grouped.get(a.uid).push(a);}
  return [...grouped.entries()].map(([uid,items])=>[uid,items.sort((a,b)=>activityMs(b.startedAt)-activityMs(a.startedAt))]);
 }
+function activityPageBounds(total,index){
+ const pages=Math.max(1,Math.ceil(total/20)),page=Math.min(pages-1,Math.max(0,Number.isInteger(index)?index:0));
+ return {page,pages,start:page*20,end:Math.min(total,(page+1)*20)};
+}
 function appendActivityGroups(parent,rows,kind){
  const grouped=groupActivityRows(rows).sort((a,b)=>activityName(a[1][0]).localeCompare(activityName(b[1][0]),'fr',{sensitivity:'base'}));
  if(!grouped.length){parent.append(ui('p','muted','Aucun historique enregistré.'));return;}
@@ -586,15 +590,24 @@ function appendActivityGroups(parent,rows,kind){
   label.append(el('b',name),el('small',items.length+(kind==='session'?' session(s)':' consultation(s)')+' · Dernière : '+activityTime(items[0].startedAt)));
   group.append(label);
   const draw=()=>{
-   body.replaceChildren();const count=Math.min(items.length,activityPages.get(key)||20);
-   const mapped=items.slice(0,count).map(a=>{
+   body.replaceChildren();const {page,pages,start,end}=activityPageBounds(items.length,activityPages.get(key));activityPages.set(key,page);
+   const mapped=items.slice(start,end).map(a=>{
     const end=a.endedAt?activityTime(a.endedAt):activityOnline(a)?'En cours':activityTime(a.lastSeenAt)+' (estimée)';
     const dates=[activityTime(a.startedAt),end,durationLabel(a)];
     if(kind==='session')return dates;
     const r=records.find(r=>r.id===a.dossierId);return [r?r.profile.fullname+' · '+r.branch:'Dossier non disponible',...dates];
    });
-   body.append(consoleTable(kind==='session'?['Connexion','Déconnexion','Durée']:['Dossier','Ouverture','Fermeture','Durée'],mapped),ui('p','muted',count+' / '+items.length+' entrées affichées'));
-   if(count<items.length){const more=ui('button','button secondary','Afficher 20 entrées supplémentaires');more.onclick=()=>{activityPages.set(key,count+20);draw();};body.append(more);}
+   body.append(consoleTable(kind==='session'?['Connexion','Déconnexion','Durée']:['Dossier','Ouverture','Fermeture','Durée'],mapped));
+   const nav=ui('div',''),range=ui('span','muted',(start+1)+'–'+end+' sur '+items.length),controls=ui('div','');
+   nav.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px';
+   controls.style.cssText='display:flex;align-items:center;gap:10px';
+   const prev=ui('button','button secondary','‹'),next=ui('button','button secondary','›');
+   for(const [button,label] of [[prev,'Page précédente'],[next,'Page suivante']]){button.type='button';button.title=label;button.setAttribute('aria-label',label);button.style.cssText='min-width:40px;min-height:40px;font-size:22px;line-height:1;padding:6px 12px';}
+   prev.disabled=page===0;next.disabled=page>=pages-1;
+   prev.onclick=()=>{activityPages.set(key,page-1);draw();};
+   next.onclick=()=>{activityPages.set(key,page+1);draw();};
+   const indicator=el('span','Page '+(page+1)+' / '+pages);indicator.setAttribute('aria-live','polite');
+   controls.append(prev,indicator,next);nav.append(range,controls);body.append(nav);
   };
   draw();
   group.append(body);parent.append(group);
