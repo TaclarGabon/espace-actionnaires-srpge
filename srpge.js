@@ -58,6 +58,7 @@ if(!ADMIN){
  });forgot.id='reset-password';$('registerbutton').before(forgot);setLoginMode('login');
 }
 let consolePage='dossiers',consoleSheet='people',gatewayOpened=false,adminActivity=[],stopActivity,activityTimer,activityDisplayTimer,sessionActivity=null,consultations=new Map(),activityGeneration=0,activityBusy=false;
+const expandedActivity=new Set(),activityPages=new Map();
 const consolePaths={dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 7v12h17l2-9H6l-3 9"/>',users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-3a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v3M16 5a3 3 0 0 1 0 6M18 14a4 4 0 0 1 3 4v2"/>',shield:'<path d="M12 3 3 7v5c0 5 5 8 9 10 4-2 9-5 9-10V7zM8 12l3 3 5-6"/>',sheet:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 12h8M8 16h8M12 12v7"/>',inbox:'<path d="M3 4h18l1 11v5H2v-5zM2 14h6l2 3h4l2-3h6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/>',file:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 15l3 3 5-6"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',x:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',all:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>'};const consoleIcon=k=>'<span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24">'+consolePaths[k]+'</svg></span>';
 
 const consoleStages=[{id:'todo',label:'À traiter',c:'#2165b0',t:'#edf5ff',icon:'inbox'},{id:'partial',label:'Partiels',c:'#ad690b',t:'#fff5e3',icon:'alert'},{id:'final',label:'À finaliser',c:'#7652ac',t:'#f4effc',icon:'file'},{id:'done',label:'Terminés',c:'#16784b',t:'#eaf7ef',icon:'check'},{id:'cancel',label:'Annulés',c:'#b13f47',t:'#fceff0',icon:'x'},{id:'all',label:'Tous',c:'#536a85',t:'#edf2f7',icon:'all'}];const consoleMenus=[['dashboard','Tableau de bord','dashboard'],['dossiers','Dossiers','folder'],['people','Actionnaires','users'],['admins','Administrateurs','shield'],['excel','Export Excel','sheet']];
@@ -179,7 +180,7 @@ function clearSession() {
  stopRecords?.();
  stopAdmin?.(); stopAudit?.(); stopProfiles?.();
  stopRecords = stopAdmin = stopAudit = stopProfiles = undefined;
- allProfiles=[]; expandedArchives.clear(); adminTab='all';adminFilter='';peopleFilter='';peopleSearch='';adminEdits.clear();if(ADMIN){stopActivity?.();clearInterval(activityTimer);clearInterval(activityDisplayTimer);activityGeneration++;activityBusy=false;sessionActivity=null;consultations.clear();adminActivity=[];$('direction').append($('reviews'));$('console-content').replaceChildren();$('admin-identity').textContent='';$('admin-avatar').textContent='—';consolePage='dossiers';}
+ allProfiles=[]; expandedArchives.clear(); adminTab='all';adminFilter='';peopleFilter='';peopleSearch='';adminEdits.clear();if(ADMIN){stopActivity?.();clearInterval(activityTimer);clearInterval(activityDisplayTimer);activityGeneration++;activityBusy=false;sessionActivity=null;consultations.clear();expandedActivity.clear();activityPages.clear();adminActivity=[];$('direction').append($('reviews'));$('console-content').replaceChildren();$('admin-identity').textContent='';$('admin-avatar').textContent='—';consolePage='dossiers';}
  adminEvents=[]; adminName=''; document.getElementById('connected-admin')?.remove();
  activeUid = null;
  records = [];
@@ -515,6 +516,7 @@ function dossierBucket(r){
 }
 function rowsForTab(rows,tab){return rows.filter(r=>tab==='all'?r.status!=='Brouillon':dossierBucket(r)===tab);}
 function adminControls(groups){
+ for(const a of $('console-content').querySelectorAll('[data-activity-group]')){if(a.open)expandedActivity.add(a.dataset.activityGroup);else expandedActivity.delete(a.dataset.activityGroup);}
  if(adminFilter&&!groups.has(adminFilter))adminFilter='';const scope=records.filter(r=>r.status!=='Brouillon'&&(!adminFilter||r.uid===adminFilter));
  const root=$('console-content');$('direction').append($('reviews'));root.replaceChildren();
  $('nav').replaceChildren();for(const [id,label,ic] of consoleMenus){const button=ui('button',consolePage===id?'active':'');button.append(consoleIconNode(ic),document.createTextNode(label));button.onclick=()=>consoleGo(id);button.setAttribute('aria-current',consolePage===id?'page':'false');$('nav').append(button);}
@@ -561,8 +563,41 @@ function renderActivityPage(root,groups){
  const p=ui('section','panel');p.append(el('h2','Présence des administrateurs'));const list=ui('div','list');
  for(const a of people.values()){const card=ui('div','admincard'),body=ui('div','stretch'),name=activityName(a),online=activityOnline(a);body.append(el('b',name),ui('p','muted','Connexion : '+activityTime(a.startedAt)+' · Dernière activité détectée : '+activityTime(a.lastSeenAt)),ui('p','muted',(online?'Session en cours : ':a.endedAt?'Dernière session : ':'Dernière session estimée : ')+durationLabel(a)));card.append(ui('div','avatar',name.slice(0,2).toUpperCase()),body,ui('span',online?'status-good':'status-bad',online?'● En ligne (activité récente)':'● Hors ligne'));list.append(card);}
  if(!people.size)list.append(ui('p','muted','Aucune session enregistrée.'));p.append(list);root.append(p);
- const h=ui('section','panel');h.append(el('h2','Historique des sessions'),ui('p','muted','Heure du Gabon · Depuis l’activation de cette fonctionnalité'),consoleTable(['Administrateur','Connexion','Déconnexion','Durée'],sessions.map(a=>[activityName(a),activityTime(a.startedAt),a.endedAt?activityTime(a.endedAt):activityOnline(a)?'En cours':activityTime(a.lastSeenAt)+' (estimée)',durationLabel(a)])));root.append(h);
- const c=ui('section','panel');c.append(el('h2','Suivi des consultations de dossiers'),consoleTable(['Administrateur','Dossier','Ouverture','Fermeture','Durée'],adminActivity.filter(a=>a.kind==='consultation').sort((a,b)=>activityMs(b.startedAt)-activityMs(a.startedAt)).map(a=>{const r=records.find(r=>r.id===a.dossierId);return [activityName(a),r?r.profile.fullname+' · '+r.branch:'Dossier non disponible',activityTime(a.startedAt),a.endedAt?activityTime(a.endedAt):activityOnline(a)?'En cours':activityTime(a.lastSeenAt)+' (estimée)',durationLabel(a)];})),ui('p','note','Présence estimée par signal périodique ; une fermeture ou une coupure peut produire une fin estimée. La durée d’ouverture ne mesure pas le travail effectif. Aucun verrou exclusif : le contrôle de version protège les enregistrements.'));root.append(c);
+ const h=ui('section','panel');h.append(el('h2','Historique des sessions'),ui('p','muted','Heure du Gabon · Depuis l’activation de cette fonctionnalité'));
+ appendActivityGroups(h,sessions,'session');root.append(h);
+ const c=ui('section','panel');c.append(el('h2','Suivi des consultations de dossiers'));
+ appendActivityGroups(c,adminActivity.filter(a=>a.kind==='consultation'),'consultation');
+ c.append(ui('p','note','Présence estimée par signal périodique ; une fermeture ou une coupure peut produire une fin estimée. La durée d’ouverture ne mesure pas le travail effectif. Aucun verrou exclusif : le contrôle de version protège les enregistrements.'),ui('p','muted','Aucune purge automatique prévue actuellement.'));root.append(c);
+}
+function groupActivityRows(rows){
+ const grouped=new Map();
+ for(const a of rows){if(!grouped.has(a.uid))grouped.set(a.uid,[]);grouped.get(a.uid).push(a);}
+ return [...grouped.entries()].map(([uid,items])=>[uid,items.sort((a,b)=>activityMs(b.startedAt)-activityMs(a.startedAt))]);
+}
+function appendActivityGroups(parent,rows,kind){
+ const grouped=groupActivityRows(rows).sort((a,b)=>activityName(a[1][0]).localeCompare(activityName(b[1][0]),'fr',{sensitivity:'base'}));
+ if(!grouped.length){parent.append(ui('p','muted','Aucun historique enregistré.'));return;}
+ for(const [uid,items] of grouped){
+  const key=kind+':'+uid,name=activityName(items[0]),group=accordion(''),summary=group.querySelector('summary'),label=ui('div','summary-main'),body=ui('div','details-body');
+  group.className='record';group.dataset.activityGroup=key;
+  label.append(el('b',name),el('small',items.length+(kind==='session'?' session(s)':' consultation(s)')+' · Dernière : '+activityTime(items[0].startedAt)));
+  summary.append(label);group.open=expandedActivity.has(key);
+  group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedActivity.add(key);else expandedActivity.delete(key);}};
+  const draw=()=>{
+   body.replaceChildren();const count=Math.min(items.length,activityPages.get(key)||20);
+   const mapped=items.slice(0,count).map(a=>{
+    const end=a.endedAt?activityTime(a.endedAt):activityOnline(a)?'En cours':activityTime(a.lastSeenAt)+' (estimée)';
+    const dates=[activityTime(a.startedAt),end,durationLabel(a)];
+    if(kind==='session')return dates;
+    const r=records.find(r=>r.id===a.dossierId);return [r?r.profile.fullname+' · '+r.branch:'Dossier non disponible',...dates];
+   });
+   body.append(consoleTable(kind==='session'?['Connexion','Déconnexion','Durée']:['Dossier','Ouverture','Fermeture','Durée'],mapped),ui('p','muted',count+' / '+items.length+' entrées affichées'));
+   if(count<items.length){const more=ui('button','button secondary','Afficher 20 entrées supplémentaires');more.onclick=()=>{activityPages.set(key,count+20);draw();};body.append(more);}
+  };
+  if(group.open)draw();
+  group.addEventListener('toggle',()=>{if(group.isConnected&&group.open&&!body.childElementCount)draw();});
+  group.append(body);parent.append(group);
+ }
 }
 async function startActivity(uid){const gen=++activityGeneration;stopActivity=watchActivity(list=>{if(gen!==activityGeneration)return;adminActivity=list;if(consolePage==='admins')render();},error=>{console.warn('Suivi administratif indisponible',error.code);});try{const id=await openActivity(uid,'session');if(gen!==activityGeneration)return;sessionActivity=id;syncConsultations();activityTimer=setInterval(()=>void heartbeat(),60000);activityDisplayTimer=setInterval(()=>{if(consolePage==='admins'&&activeUid===uid&&!document.hidden)render();},5000);}catch(e){console.warn('Session non enregistrée',e.code);}}
 async function heartbeat(){if(activityBusy||!activeUid||!sessionActivity)return;activityBusy=true;try{await Promise.allSettled([touchActivity(sessionActivity),...Array.from(consultations.values()).filter(x=>x.id).map(x=>touchActivity(x.id))]);if(consolePage==='admins')render();}finally{activityBusy=false;}}
