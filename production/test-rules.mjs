@@ -42,6 +42,14 @@ try {
  await assertFails(setDoc(ref(unverified,'unverified'),draft));
  await assertSucceeds(setDoc(ref(a,'oldWithoutReceipt'),{...draft,payment:{},status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()}));
  await assertFails(setDoc(ref(a,'newWithoutReceipt'),{...draft,type:'new',payment:{},status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()}));
+ // V1.2 : plafond par déclaration, y compris les écritures directes Firestore.
+ const cap40={...draft,qty:40,paid:4000000,entered:'4000000'};
+ const overCap=q=>({...draft,qty:q,paid:q*100000,entered:String(q*100000)});
+ await assertSucceeds(setDoc(ref(a,'cap40test'),cap40));
+ for(const qty of [41,110,1000])await assertFails(setDoc(ref(a,'cap'+qty+'test'),overCap(qty)));
+ await assertFails(setDoc(ref(a,'cap40test'),{...overCap(41),version:2}));
+ await assertSucceeds(deleteDoc(ref(a,'cap40test')));
+ console.log('OK : 40 actions acceptées ; 41, 110, 1000 et augmentation hors plafond refusées.');
  await assertSucceeds(setDoc(ref(a),draft));
  await assertFails(getDoc(ref(adm)));
  const sent={...draft,version:2,status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()};
