@@ -191,4 +191,20 @@ try {
  console.log('OK: identité privée, deux types, refus tiers, pas de liste, suppression propriétaire des brouillons uniquement.');
  console.log('OK: présence, identité, dates serveur, isolation et clôture des sessions.');
  console.log('OK: règles dates, profils, isolation, journal atomique, anciens dossiers, retransmission.');
+
+ // Régression production : un même UID peut avoir les deux rôles.
+ console.log('TEST : administrateur également actionnaire (même UID)');
+ await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'admins','owner'),{name:'Test Double Role'}));
+ const dualId='DualDossier000000001';
+ await assertSucceeds(setDoc(ref(a,dualId),draft));
+ await assertSucceeds(setDoc(ref(a,dualId),sent));
+ const dualSent=(await getDoc(ref(a,dualId))).data();
+ const dualValidated={...dualSent,version:3,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
+ const dualEvent=event(dualValidated,'owner','owner@example.test','Test Double Role','validation',dualId);
+ await assertFails(setDoc(ref(a,dualId),dualValidated));
+ await assertFails(write(a,{...dualValidated,qty:2},dualEvent,dualId));
+ await assertSucceeds(write(a,dualValidated,dualEvent,dualId));
+ const dualOfficial={...dualValidated,version:4,status:'Documents officiels envoyés',sentAt:'2026-01-02T00:00:00.000Z',official:{'sample':'attestation.pdf'}};
+ await assertSucceeds(write(a,dualOfficial,event(dualOfficial,'owner','owner@example.test','Test Double Role','envoi',dualId),dualId));
+ console.log('OK : double rôle, validation et transmission avec journal obligatoire.');
 } finally {await env.cleanup();}
