@@ -55,6 +55,9 @@ try {
  const validated={...saved,version:3,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
  const event=(after,actorUid,actorEmail,actorName,action,id='dossier1')=>({dossierId:id,version:after.version,actorUid,actorEmail,actorName,action,status:after.status,confirmation:after.confirmation,docOK:after.docOK,payOK:after.payOK,at:serverTimestamp()});
  const write=(db,after,e,id='dossier1')=>{const batch=writeBatch(db);batch.set(ref(db,id),after);batch.set(ev(db,after.version,id),e);return batch.commit();};
+ const noReceipt=(await getDoc(ref(a,'oldWithoutReceipt'))).data();
+ const noReceiptValidated={...noReceipt,version:2,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
+ await assertSucceeds(write(adm,noReceiptValidated,event(noReceiptValidated,'adminA','a@example.test','Administrateur A','validation','oldWithoutReceipt'),'oldWithoutReceipt'));
  const validEvent=event(validated,'adminA','a@example.test','Administrateur A','validation');
  await assertFails(setDoc(ref(adm),validated));
  await assertFails(write(adm,validated,{...validEvent,actorUid:'adminB'}));
@@ -70,7 +73,7 @@ try {
  const old={...draft,version:1,status:'Transmis'};delete old.subscriptionDate;
  await env.withSecurityRulesDisabled(async c=>setDoc(ref(c.firestore(),'legacy'),old));
  const oldValidated={...old,version:2,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
- await assertSucceeds(write(adm,oldValidated,event(oldValidated,'adminA','a@example.test','Administrateur A','validation','legacy'),'legacy'));
+ await assertFails(write(adm,oldValidated,event(oldValidated,'adminA','a@example.test','Administrateur A','validation','legacy'),'legacy'));
  const correction={...saved,version:3,status:'À corriger',confirmation:'partial',reason:'Fictif'};
  await env.withSecurityRulesDisabled(async c=>setDoc(ref(c.firestore(),'correct'),correction));
  const resend={...correction,version:4,status:'Transmis',confirmation:null,reason:'',lastSubmittedAt:serverTimestamp()};

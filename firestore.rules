@@ -112,6 +112,7 @@ service cloud.firestore {
         || (d.status == 'Transmis' && submitted(d)
             && d.confirmation == null && d.reason == '' && d.sentAt == null && d.official.size() == 0)
         || (d.status in ['Validé', 'Documents officiels envoyés'] && submitted(d)
+            && validSubscriptionDate(d.get('subscriptionDate',''))
             && d.confirmation == 'total' && d.docOK && d.payOK && d.reason == ''
             && (d.status == 'Validé'
                 ? d.sentAt == null && d.official.size() == 0
@@ -152,6 +153,7 @@ service cloud.firestore {
       return admin() && before.status in ['Transmis', 'À corriger', 'Validé', 'Documents officiels envoyés']
         && after.status != 'Brouillon'
         && (before.status != 'À corriger' || after.status in ['À corriger', 'Annulé'])
+        && (after.confirmation != 'total' || validIdentity(get(/databases/$(database)/documents/srpge_identity/$(after.uid)).data))
         && after.diff(before).affectedKeys().hasOnly(
              ['version', 'status', 'docOK', 'payOK', 'reason', 'confirmation', 'sentAt', 'official']);
     }

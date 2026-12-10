@@ -16,6 +16,9 @@ git show HEAD:firestore.rules > "$WORK/firestore.rules"
 git show HEAD:storage.rules > "$WORK/test/storage.rules"
 git show HEAD:storage.rules > "$WORK/storage.rules"
 git show HEAD:production/test-rules.mjs > "$WORK/test/test-rules.mjs"
+TEST_ONLY=false
+if [[ "${1:-}" == --tests-only ]]; then TEST_ONLY=true; fi
+if ! $TEST_ONLY; then
 PROD="${1:-}"
 if [[ -z "$PROD" ]]; then read -r -p "ID du NOUVEAU projet Firebase officiel : " PROD; fi
 [[ "$PROD" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ && "$PROD" != srpge-actionnaires && "$PROD" != demo-srpge ]] || { echo "Projet officiel distinct obligatoire."; exit 1; }
@@ -48,12 +51,14 @@ PY
 unset TOKEN
 gcloud storage buckets describe "gs://$BUCKET" --project "$PROD" >/dev/null
 echo "Configuration et absence de données applicatives contrôlées."
+fi
 node --input-type=module --check < "$WORK/public/srpge.js"
 node --input-type=module --check < "$WORK/public/firebase-service.js"
 node --check "$WORK/test/test-rules.mjs"
 printf '%s\n' '{"firestore":{"rules":"firestore.rules"},"storage":{"rules":"storage.rules"},"emulators":{"storage":{"host":"127.0.0.1","port":9199},"firestore":{"host":"127.0.0.1","port":8080},"hub":{"host":"127.0.0.1","port":4400},"logging":{"host":"127.0.0.1","port":4500},"ui":{"enabled":false},"singleProjectMode":true}}' > "$WORK/test/firebase.json"
 echo '1/3 — Tests de sécurité isolés (émulateur déjà téléchargé si cache conservé)'
 (cd "$WORK/test"; npm install --no-audit --no-fund --save-exact firebase@11.10.0 @firebase/rules-unit-testing@4.0.1; "${CLI[@]}" emulators:exec --only firestore,storage --project demo-srpge 'node test-rules.mjs')
+if $TEST_ONLY; then echo 'Tests terminés : aucune publication, aucune donnée réelle consultée.'; exit 0; fi
 echo '2/3 — Publication des règles Firestore et Storage (corrections de souscriptions)'
 python3 - "$ROOT/recette/hosting.json" "$WORK/firebase.json" "$PROD" "$WORK/cors.json" <<'PY'
 import json,sys
