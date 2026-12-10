@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.token.email_verified == true;
     }
 
     function own(uid) {
@@ -99,7 +99,7 @@ service cloud.firestore {
     }
 
     function submitted(d) {
-      return d.branch != '' && d.qty > 0 && d.payment.size() > 0
+      return d.branch != '' && d.qty > 0 && (d.type == 'old' || d.payment.size() > 0)
         && d.paid > 0 && d.paid <= d.qty * 100000 && d.entered != ''
         && (d.paymode == 'other' || (d.paymode == 'total' && d.paid == d.qty * 100000));
     }

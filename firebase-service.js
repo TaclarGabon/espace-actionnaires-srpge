@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, connectAuthEmulator,
-  createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, signOut, onAuthStateChanged
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, query, where,
@@ -19,6 +19,7 @@ const app = initializeApp(emulator ? {
   ...firebaseConfig, projectId: 'demo-srpge', storageBucket: 'demo-srpge.appspot.com'
 } : firebaseConfig, adminPage ? 'administration' : 'actionnaire');
 export const auth = initializeAuth(app, { persistence: browserSessionPersistence });
+auth.languageCode='fr';
 const db = getFirestore(app);
 const storage = getStorage(app);
 if (emulator) {
@@ -27,7 +28,7 @@ if (emulator) {
   connectStorageEmulator(storage, '127.0.0.1', 9199);
 }
 
-export { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged };
+export { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, signOut, onAuthStateChanged };
 const users = uid => doc(db, 'srpge_users', uid);
 const dossiers = collection(db, 'dossiers');
 const dossiersFor = uid => query(dossiers, adminPage
