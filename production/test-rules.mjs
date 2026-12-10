@@ -13,7 +13,34 @@ try {
  const draft={uid:'owner',version:1,profile,type:'old',branch:'G10 Automobile',qty:1,paid:100000,paymode:'total',entered:'100000',proof:{'sample':'bulletin.pdf'},payment:{'sample':'proof.pdf'},status:'Brouillon',docOK:false,payOK:false,reason:'',confirmation:null,sentAt:null,official:{},subscriptionDate:'2020-01-01'};
  const ref=(db,id='dossier1')=>doc(db,'dossiers',id);
  const ev=(db,v,id='dossier1')=>doc(db,'admin_events',id+'_'+v);
+
+ const quota=(db,uid='owner')=>doc(db,'srpge_quota',uid);
+ const msg=(db,uid,id,v)=>doc(db,'srpge_messages',uid,'items',id+'_'+v);
+ const activeQty=r=>r&&!['Brouillon','Annulé'].includes(r.status)?r.qty:0;
+ const readFixture=async(id,uid)=>env.withSecurityRulesDisabled(async c=>{
+  const db=c.firestore();return {before:(await getDoc(ref(db,id))).data(),old:(await getDoc(quota(db,uid))).data()?.totals||{}};
+ });
+ const makeMessage=(after,id,actor)=>({dossierId:id,version:after.version,branch:after.branch,status:after.status,actor,reason:after.reason,docOK:after.docOK,payOK:after.payOK,officialCount:Object.keys(after.official||{}).length,at:serverTimestamp(),readAt:null});
+ const makeWrite=async(pointer,after,actor,e)=>{
+  const db=pointer.firestore,id=pointer.id,{before,old}=await readFixture(id,after.uid);
+  const batch=writeBatch(db);batch.set(pointer,after);
+  if(e)batch.set(ev(db,after.version,id),e);
+  if(activeQty(before)!==activeQty(after)||(activeQty(before)>0&&before.branch!==after.branch)){
+   const totals={...old};if(activeQty(before))totals[before.branch]=(totals[before.branch]||0)-activeQty(before);if(activeQty(after))totals[after.branch]=(totals[after.branch]||0)+activeQty(after);
+   batch.set(quota(db,after.uid),{totals,dossierId:id,dossierVersion:after.version});
+  }
+  if(after.status!=='Brouillon')batch.set(msg(db,after.uid,id,after.version),makeMessage(after,id,actor));
+  return batch.commit();
+ };
+ const writeOwner=(pointer,after)=>makeWrite(pointer,after,'actionnaire');
+ const seedLegacy=async(id,value)=>env.withSecurityRulesDisabled(async c=>{
+  const db=c.firestore();await setDoc(ref(db,id),value);
+  const totals={};for(const item of (await getDocs(collection(db,'dossiers'))).docs){const d=item.data();if(d.uid===value.uid&&activeQty(d))totals[d.branch]=(totals[d.branch]||0)+activeQty(d);}
+  await setDoc(quota(db,value.uid),{totals,dossierId:'migration',dossierVersion:0});
+ });
+
  await env.withSecurityRulesDisabled(async c=>{
+  await setDoc(doc(c.firestore(),'srpge_config','quota_v12'),{ready:true});
   await setDoc(doc(c.firestore(),'admins','adminA'),{role:'admin',name:'Administrateur A'});
   await setDoc(doc(c.firestore(),'admins','adminB'),{role:'admin'});
  });
@@ -21,7 +48,7 @@ try {
  const reg=doc(a,'srpge_users','owner'),ident=doc(a,'srpge_identity','owner');
  await assertFails(setDoc(reg,profile));
  await assertFails(setDoc(reg,{...profile,registrationComplete:true}));
- await assertFails(setDoc(ref(a,'unregistered'),draft));
+ await assertFails(writeOwner(ref(a,'unregistered'),draft));
  assert.equal((await getDocs(collection(adm,'srpge_users'))).size,0);
  const expiry=Timestamp.fromDate(new Date('2099-12-31T00:00:00Z')),fileId='00000000-0000-4000-8000-000000000001';
  const validID={type:'passport',number:'TEST-INSCRIPTION',expiry,fileId};
@@ -31,38 +58,38 @@ try {
  registration.set(ident,validID);
  await assertSucceeds(registration.commit());
  assert.equal((await getDoc(reg)).data().registrationComplete,true);
- await assertFails(setDoc(ref(a,'fakeProfile'),{...draft,profile:{...profile,firstname:'Autre'}}));
- await assertFails(setDoc(ref(a,'fakeMarker'),{...draft,profile:{...profile,registrationComplete:true}}));
+ await assertFails(writeOwner(ref(a,'fakeProfile'),{...draft,profile:{...profile,firstname:'Autre'}}));
+ await assertFails(writeOwner(ref(a,'fakeMarker'),{...draft,profile:{...profile,registrationComplete:true}}));
  await assertFails(setDoc(doc(b,'srpge_users','other'),{...profile,email:'other@example.test',registrationComplete:true}));
  await assertFails(getDoc(doc(b,'srpge_users','owner')));
  await assertSucceeds(getDocs(collection(adm,'srpge_users')));
  await assertFails(getDocs(collection(b,'srpge_users')));
  const unverified=env.authenticatedContext('owner',{email:'owner@example.test',email_verified:false}).firestore();
  await assertFails(getDoc(doc(unverified,'srpge_users','owner')));
- await assertFails(setDoc(ref(unverified,'unverified'),draft));
- await assertSucceeds(setDoc(ref(a,'oldWithoutReceipt'),{...draft,payment:{},status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()}));
- await assertFails(setDoc(ref(a,'newWithoutReceipt'),{...draft,type:'new',payment:{},status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()}));
+ await assertFails(writeOwner(ref(unverified,'unverified'),draft));
+ await assertSucceeds(writeOwner(ref(a,'oldWithoutReceipt'),{...draft,payment:{},status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()}));
+ await assertFails(writeOwner(ref(a,'newWithoutReceipt'),{...draft,type:'new',payment:{},status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()}));
  // V1.2 : plafond par déclaration, y compris les écritures directes Firestore.
  const cap40={...draft,qty:40,paid:4000000,entered:'4000000'};
  const overCap=q=>({...draft,qty:q,paid:q*100000,entered:String(q*100000)});
- await assertSucceeds(setDoc(ref(a,'cap40test'),cap40));
- for(const qty of [41,110,1000])await assertFails(setDoc(ref(a,'cap'+qty+'test'),overCap(qty)));
- await assertFails(setDoc(ref(a,'cap40test'),{...overCap(41),version:2}));
+ await assertSucceeds(writeOwner(ref(a,'cap40test'),cap40));
+ for(const qty of [41,110,1000])await assertFails(writeOwner(ref(a,'cap'+qty+'test'),overCap(qty)));
+ await assertFails(writeOwner(ref(a,'cap40test'),{...overCap(41),version:2}));
  await assertSucceeds(deleteDoc(ref(a,'cap40test')));
  console.log('OK : 40 actions acceptées ; 41, 110, 1000 et augmentation hors plafond refusées.');
- await assertSucceeds(setDoc(ref(a),draft));
+ await assertSucceeds(writeOwner(ref(a),draft));
  await assertFails(getDoc(ref(adm)));
  const sent={...draft,version:2,status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()};
- await assertFails(setDoc(ref(a),{...sent,subscriptionDate:''}));
- await assertFails(setDoc(ref(a),{...sent,submittedAt:Timestamp.fromMillis(0)}));
- await assertSucceeds(setDoc(ref(a),sent));
+ await assertFails(writeOwner(ref(a),{...sent,subscriptionDate:''}));
+ await assertFails(writeOwner(ref(a),{...sent,submittedAt:Timestamp.fromMillis(0)}));
+ await assertSucceeds(writeOwner(ref(a),sent));
  const saved=(await getDoc(ref(a))).data();
  assert.ok(saved.submittedAt instanceof Timestamp);assert.ok(saved.lastSubmittedAt instanceof Timestamp);
  await assertFails(getDoc(ref(b)));
  await assertSucceeds(getDocs(query(collection(adm,'dossiers'),where('status','!=','Brouillon'))));
  const validated={...saved,version:3,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
  const event=(after,actorUid,actorEmail,actorName,action,id='dossier1')=>({dossierId:id,version:after.version,actorUid,actorEmail,actorName,action,status:after.status,confirmation:after.confirmation,docOK:after.docOK,payOK:after.payOK,at:serverTimestamp()});
- const write=(db,after,e,id='dossier1')=>{const batch=writeBatch(db);batch.set(ref(db,id),after);batch.set(ev(db,after.version,id),e);return batch.commit();};
+ const write=(db,after,e,id='dossier1')=>makeWrite(ref(db,id),after,'administration',e);
  const noReceipt=(await getDoc(ref(a,'oldWithoutReceipt'))).data();
  const noReceiptValidated={...noReceipt,version:2,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
  console.log('TEST : validation administrative d’une ancienne souscription sans reçu');
@@ -87,14 +114,14 @@ try {
  await assertSucceeds(write(adm2,official,event(official,'adminB','b@example.test','b@example.test','envoi')));
  assert.equal((await getDoc(ev(adm,4))).data().actorUid,'adminB');
  const old={...draft,version:1,status:'Transmis'};delete old.subscriptionDate;
- await env.withSecurityRulesDisabled(async c=>setDoc(ref(c.firestore(),'legacy'),old));
+ await seedLegacy('legacy',old);
  const oldValidated={...old,version:2,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
  await assertFails(write(adm,oldValidated,event(oldValidated,'adminA','a@example.test','Administrateur A','validation','legacy'),'legacy'));
  const correction={...saved,version:3,status:'À corriger',confirmation:'partial',reason:'Fictif'};
- await env.withSecurityRulesDisabled(async c=>setDoc(ref(c.firestore(),'correct'),correction));
+ await seedLegacy('correct',correction);
  const resend={...correction,version:4,status:'Transmis',confirmation:null,reason:'',lastSubmittedAt:serverTimestamp()};
- await assertFails(setDoc(ref(a,'correct'),{...resend,submittedAt:serverTimestamp()}));
- await assertSucceeds(setDoc(ref(a,'correct'),resend));
+ await assertFails(writeOwner(ref(a,'correct'),{...resend,submittedAt:serverTimestamp()}));
+ await assertSucceeds(writeOwner(ref(a,'correct'),resend));
  const resaved=(await getDoc(ref(a,'correct'))).data();assert.equal(resaved.submittedAt.toMillis(),saved.submittedAt.toMillis());
 
  const act=(db,id)=>doc(db,'admin_activity',id);
@@ -129,7 +156,7 @@ try {
  await assertFails(setDoc(identity(a),{...validID,expiry:Timestamp.fromDate(new Date('2098-01-01T00:00:00Z'))}));
  await assertSucceeds(setDoc(identity(a),{...validID,type:'cni',number:'TEST-CNI-002'}));
  await assertFails(setDoc(reg,{...profileComplete,identityExpiresAt:Timestamp.fromMillis(0)}));
- await assertSucceeds(setDoc(ref(a,'deleteDraft'),draft));
+ await assertSucceeds(writeOwner(ref(a,'deleteDraft'),draft));
  await assertFails(deleteDoc(ref(b,'deleteDraft')));
  await assertFails(deleteDoc(ref(adm,'deleteDraft')));
  await assertSucceeds(deleteDoc(ref(a,'deleteDraft')));
@@ -139,29 +166,29 @@ try {
  await assertFails(deleteDoc(ref(adm)));
  // Cas isolés : modification d’une transmission, conflit de version, paiement confirmé.
  const editId='EditDossier000000001',lockedId='LockDossier000000001',partialId='PartDossier000000001';
- const seed=async(id,value)=>env.withSecurityRulesDisabled(async c=>setDoc(ref(c.firestore(),id),value));
+ const seed=seedLegacy;
  await seed(editId,saved);
  const edited={...saved,version:3,subscriptionDate:'2020-02-01',proof:{...saved.proof,'extra':'complement.pdf'},lastSubmittedAt:serverTimestamp()};
- await assertFails(setDoc(ref(a,editId),{...edited,type:''}));
- await assertFails(setDoc(ref(a,editId),{...edited,status:'Brouillon'}));
- await assertFails(setDoc(ref(a,editId),{...edited,submittedAt:serverTimestamp()}));
- await assertFails(setDoc(ref(a,editId),{...edited,docOK:true}));
- await assertFails(setDoc(ref(a,editId),{...edited,payOK:true}));
- await assertFails(setDoc(ref(b,editId),edited));
- await assertSucceeds(setDoc(ref(a,editId),edited));
+ await assertFails(writeOwner(ref(a,editId),{...edited,type:''}));
+ await assertFails(writeOwner(ref(a,editId),{...edited,status:'Brouillon'}));
+ await assertFails(writeOwner(ref(a,editId),{...edited,submittedAt:serverTimestamp()}));
+ await assertFails(writeOwner(ref(a,editId),{...edited,docOK:true}));
+ await assertFails(writeOwner(ref(a,editId),{...edited,payOK:true}));
+ await assertFails(writeOwner(ref(b,editId),edited));
+ await assertSucceeds(writeOwner(ref(a,editId),edited));
  const changed=(await getDoc(ref(a,editId))).data();
  assert.equal(changed.submittedAt.toMillis(),saved.submittedAt.toMillis());
  assert.equal(changed.version,3);assert.equal(changed.proof.extra,'complement.pdf');
- await assertFails(setDoc(ref(a,editId),edited));
+ await assertFails(writeOwner(ref(a,editId),edited));
  await seed(lockedId,{...saved,docOK:true});
- await assertFails(setDoc(ref(a,lockedId),edited));
+ await assertFails(writeOwner(ref(a,lockedId),edited));
  await seed(partialId,{...correction,payOK:true});
  const paidCorrection={...resend,payOK:true,proof:{...resend.proof,'extra':'bulletin.pdf'}};
- await assertFails(setDoc(ref(a,partialId),{...paidCorrection,payOK:false}));
- await assertFails(setDoc(ref(a,partialId),{...paidCorrection,qty:2,paymode:'other'}));
- await assertFails(setDoc(ref(a,partialId),{...paidCorrection,payment:{'different':'payment.pdf'}}));
- await assertSucceeds(setDoc(ref(a,partialId),paidCorrection));
- await assertFails(setDoc(ref(a),{...official,version:5,status:'Transmis',confirmation:null,sentAt:null,official:{},docOK:false,payOK:false,lastSubmittedAt:serverTimestamp()}));
+ await assertFails(writeOwner(ref(a,partialId),{...paidCorrection,payOK:false}));
+ await assertFails(writeOwner(ref(a,partialId),{...paidCorrection,qty:2,paymode:'other'}));
+ await assertFails(writeOwner(ref(a,partialId),{...paidCorrection,payment:{'different':'payment.pdf'}}));
+ await assertSucceeds(writeOwner(ref(a,partialId),paidCorrection));
+ await assertFails(writeOwner(ref(a),{...official,version:5,status:'Transmis',confirmation:null,sentAt:null,official:{},docOK:false,payOK:false,lastSubmittedAt:serverTimestamp()}));
  console.log('OK : tests Firestore ; début des tests Storage');
  // Storage : mêmes limites de statut, propriétaire et catégorie que Firestore.
  const ownerStorage=env.authenticatedContext('owner',{email_verified:true,email:'owner@example.test'}).storage();
@@ -204,15 +231,40 @@ try {
  console.log('TEST : administrateur également actionnaire (même UID)');
  await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'admins','owner'),{name:'Test Double Role'}));
  const dualId='DualDossier000000001';
- await assertSucceeds(setDoc(ref(a,dualId),draft));
- await assertSucceeds(setDoc(ref(a,dualId),sent));
+ await assertSucceeds(writeOwner(ref(a,dualId),draft));
+ await assertSucceeds(writeOwner(ref(a,dualId),sent));
  const dualSent=(await getDoc(ref(a,dualId))).data();
  const dualValidated={...dualSent,version:3,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
  const dualEvent=event(dualValidated,'owner','owner@example.test','Test Double Role','validation',dualId);
- await assertFails(setDoc(ref(a,dualId),dualValidated));
+ await assertFails(writeOwner(ref(a,dualId),dualValidated));
  await assertFails(write(a,{...dualValidated,qty:2},dualEvent,dualId));
  await assertSucceeds(write(a,dualValidated,dualEvent,dualId));
  const dualOfficial={...dualValidated,version:4,status:'Documents officiels envoyés',sentAt:'2026-01-02T00:00:00.000Z',official:{'sample':'attestation.pdf'}};
  await assertSucceeds(write(a,dualOfficial,event(dualOfficial,'owner','owner@example.test','Test Double Role','envoi',dualId),dualId));
  console.log('OK : double rôle, validation et transmission avec journal obligatoire.');
+
+ // Plafond cumulé et notifications V1.2, sur des projets distincts.
+ const capSent=(qty,branch)=>({...draft,qty,branch,paid:qty*100000,entered:String(qty*100000),status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()});
+ await assertSucceeds(writeOwner(ref(a,'quota30'),capSent(30,'G10 Village')));
+ await assertFails(writeOwner(ref(a,'quota11'),capSent(11,'G10 Village')));
+ await assertSucceeds(writeOwner(ref(a,'quota10'),capSent(10,'G10 Village')));
+ await assertSucceeds(writeOwner(ref(a,'quota40other'),capSent(40,'G10 BTP')));
+ await assertFails(setDoc(ref(a,'directBypass'),capSent(1,'G10 Village')));
+ await assertFails(setDoc(quota(a),{totals:{'G10 Village':0},dossierId:'quota30',dossierVersion:1}));
+ await assertFails(getDoc(quota(b)));
+ await assertFails(getDoc(msg(b,'owner','quota30',1)));
+ await assertSucceeds(getDoc(msg(a,'owner','quota30',1)));
+ await assertFails(setDoc(msg(a,'owner','quota30',1),{reason:'Faux message'},{merge:true}));
+ await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{readAt:serverTimestamp()},{merge:true}));
+ await assertFails(setDoc(msg(a,'owner','quota30',1),{readAt:null},{merge:true}));
+ const capBefore=(await getDoc(ref(a,'quota10'))).data();
+ await assertSucceeds(writeOwner(ref(a,'quota10'),{...capBefore,version:2,status:'Annulé'}));
+ await assertSucceeds(writeOwner(ref(a,'quota10new'),capSent(10,'G10 Village')));
+ // Two writes attempting to reserve the same remaining quota with a stale ledger.
+ const race1=capSent(30,'G10 Transport'),race2=capSent(30,'G10 Transport');
+ const q0=(await getDoc(quota(a))).data().totals;
+ const race=(id,d)=>{const batch=writeBatch(a);batch.set(ref(a,id),d);batch.set(quota(a),{totals:{...q0,'G10 Transport':30},dossierId:id,dossierVersion:1});batch.set(msg(a,'owner',id,1),makeMessage(d,id,'actionnaire'));return batch.commit();};
+ const results=await Promise.allSettled([race('quotaRace1',race1),race('quotaRace2',race2)]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ console.log('OK : cumul 30+10, refus 30+11, autre projet, annulation, concurrence et confidentialité du journal.');
 } finally {await env.cleanup();}
