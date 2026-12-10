@@ -54,7 +54,7 @@ if(!ADMIN){
  $('registerbutton').type='button';$('registerbutton').onclick=()=>setLoginMode(registering?'login':'register');
  const forgot=btn('Mot de passe oublié ?',async()=>{
   const email=$('loginemail').value.trim();if(!email||!$('loginemail').checkValidity()){ $('loginerror').textContent='Renseignez votre adresse e-mail.';return;}
-  forgot.disabled=true;try{await sendPasswordResetEmail(auth,email);$('loginerror').textContent='Si un compte correspond à cette adresse, consultez votre messagerie.';}catch(error){$('loginerror').textContent=error.code==='auth/user-not-found'?'Si un compte correspond à cette adresse, consultez votre messagerie.':'Impossible de traiter la demande pour le moment. Réessayez.';}finally{forgot.disabled=false;}
+  forgot.disabled=true;try{await sendPasswordResetEmail(auth,email,emailReturnSettings());$('loginerror').textContent='Si un compte correspond à cette adresse, consultez votre messagerie.';}catch(error){$('loginerror').textContent=error.code==='auth/user-not-found'?'Si un compte correspond à cette adresse, consultez votre messagerie.':'Impossible de traiter la demande pour le moment. Réessayez.';}finally{forgot.disabled=false;}
  });forgot.id='reset-password';$('registerbutton').before(forgot);setLoginMode('login');
 }
 let consolePage='dossiers',consoleSheet='people',gatewayOpened=false,adminActivity=[],stopActivity,activityTimer,activityDisplayTimer,sessionActivity=null,consultations=new Map(),activityGeneration=0,activityBusy=false;
@@ -69,6 +69,13 @@ function consoleStageKey(r){const k=dossierBucket(r);return k==='finalize'?'fina
 function consoleGroups(){const groups=new Map();for(const r of records.filter(r=>r.status!=='Brouillon')){if(!groups.has(r.uid))groups.set(r.uid,{uid:r.uid,profile:r.profile,rows:[]});groups.get(r.uid).rows.push(r);}for(const p of allProfiles){if(!groups.has(p.id))groups.set(p.id,{uid:p.id,profile:p,rows:[]});else groups.get(p.id).profile=p;}return groups;}
 function consoleGo(page){consolePage=page;$('sidebar').classList.remove('open');render();}
 function consoleInit(){
+ const forgot=btn('Mot de passe oublié ?',async()=>{
+  const email=$('loginemail').value.trim();if(!email||!$('loginemail').checkValidity()){$('loginerror').textContent='Renseignez votre adresse e-mail.';return;}
+  forgot.disabled=true;try{await sendPasswordResetEmail(auth,email,emailReturnSettings());$('loginerror').textContent='Si un compte correspond à cette adresse, consultez votre messagerie.';}catch(e){$('loginerror').textContent=e.code==='auth/user-not-found'?'Si un compte correspond à cette adresse, consultez votre messagerie.':'Demande indisponible. Réessayez plus tard.';}finally{forgot.disabled=false;}
+ });
+ forgot.style.cssText='width:100%;margin-top:8px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;color:#245e9e;background:transparent';
+ $('loginbutton').after(forgot);
+ if(new URLSearchParams(location.search).get('retour')==='connexion')gatewayOpened=true;
  $('access-admin').onclick=()=>{gatewayOpened=true;setLogin();$('loginemail').focus();};
  $('back-admin').onclick=()=>{gatewayOpened=false;$('loginform').reset();$('loginerror').textContent='';setLogin();};
  $('preview-show').onclick=()=>{const p=$('loginpass');p.type=p.type==='password'?'text':'password';$('preview-show').textContent=p.type==='password'?'Afficher':'Masquer';};
@@ -259,6 +266,7 @@ function showRecords(raw) {
 // La vérification est toujours effectuée par Firebase, jamais par un état local.
 function emailReturnSettings(){
  const url=new URL(ADMIN?'/administration.html':'/',location.origin);
+ url.searchParams.set('retour','connexion');
  if(['localhost','127.0.0.1'].includes(location.hostname))return undefined;
  return {url:url.href,handleCodeInApp:false};
 }
@@ -456,7 +464,7 @@ async function commit(record, previous) {
  }
 }
 
-if (ADMIN) {consoleInit();setLogin();}else initShare();
+if (ADMIN) {consoleInit();setLogin();}else {initShare();if(new URLSearchParams(location.search).get('retour')==='connexion')setLogin();}
 
 function newSub(){if(!ADMIN&&!requireCompleteProfile())return;started=true;editing=null;pending=null;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());updateEditNotice();toggle();if($('sub').classList.contains('hide'))show('sub');updateSubGuide()}function profile(){$('fullname').value=$('firstname').value.trim()+' '+$('lastname').value.trim();$('welcome').textContent='Bienvenue, '+$('fullname').value;return Object.fromEntries(['fullname','firstname','lastname','birth','address','city','country','phone','email'].map(k=>[k,$(k).value.trim()]))}
 function validProfile(p){return profileFields.every(k=>p[k] && p[k].length<=(k==='address'?500:255)) && p.birth<=$('birth').max}
