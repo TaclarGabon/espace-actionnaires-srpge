@@ -105,18 +105,17 @@ service cloud.firestore {
     }
 
     function validStatus(d) {
-      return (d.status == 'Annulé' && noReview(d))
-        || (d.status == 'Brouillon' && noReview(d))
-        || (d.status == 'À corriger' && d.confirmation == 'partial'
-            && d.reason != '' && d.sentAt == null && d.official.size() == 0)
-        || (d.status == 'Transmis' && submitted(d)
-            && d.confirmation == null && d.reason == '' && d.sentAt == null && d.official.size() == 0)
-        || (d.status in ['Validé', 'Documents officiels envoyés'] && submitted(d)
+      return d.status in ['Annulé', 'Brouillon'] ? noReview(d)
+        : d.status == 'À corriger'
+          ? d.confirmation == 'partial' && d.reason != '' && d.sentAt == null && d.official.size() == 0
+        : d.status == 'Transmis'
+          ? submitted(d) && d.confirmation == null && d.reason == '' && d.sentAt == null && d.official.size() == 0
+        : d.status in ['Validé', 'Documents officiels envoyés'] && submitted(d)
             && validSubscriptionDate(d.get('subscriptionDate',''))
             && d.confirmation == 'total' && d.docOK && d.payOK && d.reason == ''
             && (d.status == 'Validé'
                 ? d.sentAt == null && d.official.size() == 0
-                : requiredText(d.sentAt, 30) && d.official.size() > 0));
+                : requiredText(d.sentAt, 30) && d.official.size() > 0);
     }
 
     function noReview(d) {
@@ -185,7 +184,14 @@ service cloud.firestore {
         && e.actorName == identity.get('name', request.auth.token.email)
         && e.at == request.time && e.version == after.version
         && after.version == before.version + 1
-        && adminEdit(before, after) && validDossier(after)
+        && after.uid == before.uid
+        && before.status in ['Transmis','À corriger','Validé','Documents officiels envoyés']
+        && after.status != 'Brouillon'
+        && (before.status != 'À corriger' || after.status in ['À corriger','Annulé'])
+        && after.diff(before).affectedKeys().hasOnly(['version','status','docOK','payOK','reason','confirmation','sentAt','official'])
+        // Le changement de version impose une écriture du dossier dans ce même lot.
+        // Cette écriture doit satisfaire ses propres règles (validDossier, adminEdit et hasAudit).
+        // Ne pas réévaluer ces règles ici : les deux écritures sont atomiques.
         && e.action == auditKind(before, after) && e.status == after.status
         && e.confirmation == after.confirmation && e.docOK == after.docOK && e.payOK == after.payOK;
     }
@@ -259,7 +265,9 @@ service cloud.firestore {
       allow update: if validDossier(request.resource.data)
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.version == resource.data.version + 1
-        && (ownerEdit(resource.data, request.resource.data) || (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)));
+        && (request.auth != null && request.auth.uid == resource.data.uid
+          ? (ownerEdit(resource.data, request.resource.data) || (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)))
+          : (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)));
     }
   }
 }

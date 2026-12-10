@@ -57,17 +57,25 @@ try {
  const write=(db,after,e,id='dossier1')=>{const batch=writeBatch(db);batch.set(ref(db,id),after);batch.set(ev(db,after.version,id),e);return batch.commit();};
  const noReceipt=(await getDoc(ref(a,'oldWithoutReceipt'))).data();
  const noReceiptValidated={...noReceipt,version:2,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
+ console.log('TEST : validation administrative d’une ancienne souscription sans reçu');
+ await assertFails(setDoc(ev(adm,2,'oldWithoutReceipt'),event(noReceiptValidated,'adminA','a@example.test','Administrateur A','validation','oldWithoutReceipt')));
+ await assertFails(write(adm,{...noReceiptValidated,qty:2},event(noReceiptValidated,'adminA','a@example.test','Administrateur A','validation','oldWithoutReceipt'),'oldWithoutReceipt'));
  await assertSucceeds(write(adm,noReceiptValidated,event(noReceiptValidated,'adminA','a@example.test','Administrateur A','validation','oldWithoutReceipt'),'oldWithoutReceipt'));
+ console.log('OK : validation ancienne souscription sans reçu');
  const validEvent=event(validated,'adminA','a@example.test','Administrateur A','validation');
  await assertFails(setDoc(ref(adm),validated));
  await assertFails(write(adm,validated,{...validEvent,actorUid:'adminB'}));
  await assertFails(write(adm,validated,{...validEvent,actorName:'Faux'}));
  await assertFails(write(adm,validated,{...validEvent,at:Timestamp.fromMillis(0)}));
  await assertFails(setDoc(ev(adm,3),validEvent));
+ await assertFails(write(adm,validated,{...validEvent,status:'Annulé'}));
+ console.log('TEST : validation administrative standard et journal atomique');
  await assertSucceeds(write(adm,validated,validEvent));
+ console.log('OK : validation administrative standard');
  await assertFails(getDoc(ev(a,3)));
  await assertFails(setDoc(ev(adm,3),validEvent));
  const official={...validated,version:4,status:'Documents officiels envoyés',sentAt:'2026-01-02T00:00:00.000Z',official:{'sample':'attestation.pdf'}};
+ console.log('TEST : transmission officielle');
  await assertSucceeds(write(adm2,official,event(official,'adminB','b@example.test','b@example.test','envoi')));
  assert.equal((await getDoc(ev(adm,4))).data().actorUid,'adminB');
  const old={...draft,version:1,status:'Transmis'};delete old.subscriptionDate;
@@ -146,6 +154,7 @@ try {
  await assertFails(setDoc(ref(a,partialId),{...paidCorrection,payment:{'different':'payment.pdf'}}));
  await assertSucceeds(setDoc(ref(a,partialId),paidCorrection));
  await assertFails(setDoc(ref(a),{...official,version:5,status:'Transmis',confirmation:null,sentAt:null,official:{},docOK:false,payOK:false,lastSubmittedAt:serverTimestamp()}));
+ console.log('OK : tests Firestore ; début des tests Storage');
  // Storage : mêmes limites de statut, propriétaire et catégorie que Firestore.
  const ownerStorage=env.authenticatedContext('owner',{email_verified:true,email:'owner@example.test'}).storage();
  const otherStorage=env.authenticatedContext('other',{email_verified:true,email:'other@example.test'}).storage();
