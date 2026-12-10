@@ -254,6 +254,7 @@ service cloud.firestore {
       allow list: if own(resource.data.uid) || (admin() && resource.data.status != 'Brouillon');
 
       allow create: if own(request.resource.data.uid) && validDossier(request.resource.data)
+        && request.resource.data.qty <= 40
         && request.resource.data.profile.email == request.auth.token.email
         && registeredProfile(request.auth.uid, request.resource.data.profile)
         && request.resource.data.version == 1
@@ -263,6 +264,10 @@ service cloud.firestore {
       allow delete: if own(resource.data.uid) && resource.data.status == 'Brouillon' && noReview(resource.data);
 
       allow update: if validDossier(request.resource.data)
+        // Ne pas finaliser un ancien dossier hors plafond ; permettre sa correction ou son annulation.
+        && (request.resource.data.qty <= 40
+            || (resource.data.qty > 40 && request.resource.data.qty == resource.data.qty
+                && request.resource.data.status in ['À corriger', 'Annulé']))
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.version == resource.data.version + 1
         // Une intervention administrative comporte obligatoirement son journal atomique.
