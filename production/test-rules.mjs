@@ -17,9 +17,9 @@ try {
  const quota=(db,uid='owner')=>doc(db,'srpge_quota',uid);
  const msg=(db,uid,id,v)=>doc(db,'srpge_messages',uid,'items',id+'_'+v);
  const activeQty=r=>r&&!['Brouillon','Annulé'].includes(r.status)?r.qty:0;
- const readFixture=async(id,uid)=>env.withSecurityRulesDisabled(async c=>{
-  const db=c.firestore();return {before:(await getDoc(ref(db,id))).data(),old:(await getDoc(quota(db,uid))).data()?.totals||{}};
- });
+ const readFixture=async(id,uid)=>{let result;await env.withSecurityRulesDisabled(async c=>{
+  const db=c.firestore();result={before:(await getDoc(ref(db,id))).data(),old:(await getDoc(quota(db,uid))).data()?.totals||{}};
+ });return result;};
  const makeMessage=(after,id,actor)=>({dossierId:id,version:after.version,branch:after.branch,status:after.status,actor,reason:after.reason,docOK:after.docOK,payOK:after.payOK,officialCount:Object.keys(after.official||{}).length,at:serverTimestamp(),readAt:null});
  const makeWrite=async(pointer,after,actor,e)=>{
   const db=pointer.firestore,id=pointer.id,{before,old}=await readFixture(id,after.uid);
