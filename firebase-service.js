@@ -19,6 +19,7 @@ const app = initializeApp(emulator ? {
   ...firebaseConfig, projectId: 'demo-srpge', storageBucket: 'demo-srpge.appspot.com'
 } : firebaseConfig, adminPage ? 'administration' : 'actionnaire');
 export const auth = initializeAuth(app, { persistence: browserSessionPersistence });
+auth.languageCode='fr';
 const db = getFirestore(app);
 const storage = getStorage(app);
 if (emulator) {
@@ -183,6 +184,7 @@ function nextQuotaTotals(old,before,after){
 export const watchShareMessages=(uid,next,error)=>onSnapshot(collection(db,'srpge_messages',uid,'items'),{includeMetadataChanges:true},snap=>{
  if(!snap.metadata.hasPendingWrites&&!snap.metadata.fromCache)next(toRecords(snap));
 },error);
+export async function loadShareMessages(uid,dossierId){if(!adminPage)throw Error('Accès réservé à l’administration.');return toRecords(await getDocsFromServer(query(collection(db,'srpge_messages',uid,'items'),where('dossierId','==',dossierId))));}
 export async function markShareMessageRead(uid,id){
  if(adminPage||auth.currentUser?.uid!==uid)throw Error('Session non autorisée.');
  const pointer=doc(db,'srpge_messages',uid,'items',id);
