@@ -126,7 +126,7 @@ function updateSubGuide(){
  const msg=target===date?'Indiquez la date initiale de votre souscription.':target.id==='type'?'Choisissez le type de souscription.':target.id==='branch'?'Choisissez le projet concerné.':target.id==='qty'?'Renseignez le nombre d’actions.':target.id==='paymode'?'Choisissez votre situation de paiement.':target.id==='paid'?'Renseignez le montant déclaré payé.':target.id==='payment'?'Joignez le justificatif de paiement.':target.id==='proof'||target.id==='manualproof'?'Joignez le bulletin signé demandé.':'Vérifiez votre dossier, puis transmettez-le.';
  const hint=actionHint(msg);hint.id='sub-guide';(target.closest('label')||target).before(hint);
 }
-function sharePill(r){if(r.status==='Annulé')return ['Annulé','red'];if(r.status==='Brouillon')return ['Brouillon','gray'];if(r.sentAt)return missingItems(r).length?['À régulariser','orange']:['Finalisée','green'];if(r.status==='À corriger'||r.confirmation==='partial')return ['À compléter','orange'];if(r.confirmation==='total')return ['Attente document officiel','blue'];return ['En cours','blue'];}
+function sharePill(r){if(r.status==='Annulé')return ['Annulé','red'];if(r.status==='Brouillon')return ['Brouillon','gray'];if(r.sentAt)return missingItems(r).length?['À régulariser','orange']:!dossierPaid(r)?['Finalisée — solde restant','orange']:['Finalisée','green'];if(r.status==='À corriger'||r.confirmation==='partial')return ['À compléter','orange'];if(r.confirmation==='total')return missingItems(r).length?['À régulariser','orange']:['Attente document officiel','blue'];return ['En cours','blue'];}
 function canEditOwn(r){return !!r&& (r.status==='Brouillon'||r.status==='À corriger'||(r.status==='Transmis'&&!r.docOK&&!r.payOK&&r.confirmation===null&&!r.sentAt));}
 function sameVerifiedPayment(before,after){
  if(!before?.payOK)return true;
@@ -485,7 +485,7 @@ function accordion(title){let d=document.createElement('details');d.append(el('s
  else{dialog.remove();if(confirm('Annuler définitivement cette déclaration active ? Le dossier restera archivé.'))void commit({...record,status:'Annulé',docOK:false,payOK:false,confirmation:null,reason:'',sentAt:null,official:[]},record);}
 }
 function enterDirection(){if(!ADMIN)return;expandedGroups.clear();expandedSubs.clear();$('reviews').replaceChildren();$('direction').classList.remove('hide');$('search').value='';adminTab='all';consolePage='dossiers';render();window.scrollTo(0,0)}
-function status(r){if(['Annulé','Brouillon'].includes(r.status))return r.status;if(r.sentAt)return missingItems(r).length?'Dossier ancien — régularisation nécessaire':'Dossier confirmé — document officiel disponible';if(r.confirmation==='total')return 'Dossier complet — contrôles confirmés';if(r.confirmation==='partial')return 'Dossier partiel — à compléter';if(r.status==='À corriger')return r.status;if(r.docOK&&r.payOK)return 'Contrôles enregistrés — confirmation à transmettre';if(r.payOK)return 'Paiement confirmé — documents à vérifier';return 'Transmis à l’administration — en attente de validation'}
+function status(r){if(['Annulé','Brouillon'].includes(r.status))return r.status;if(r.sentAt)return missingItems(r).length?'Dossier ancien — régularisation nécessaire':'Dossier confirmé — document officiel disponible';if(r.confirmation==='total')return missingItems(r).length?'Dossier ancien — régularisation nécessaire':'Dossier complet — contrôles confirmés';if(r.confirmation==='partial')return 'Dossier partiel — à compléter';if(r.status==='À corriger')return r.status;if(r.docOK&&r.payOK)return 'Contrôles enregistrés — confirmation à transmettre';if(r.payOK)return 'Paiement confirmé — documents à vérifier';return 'Transmis à l’administration — en attente de validation'}
 function missingItems(r){
  const issues=conditions(r).filter(([label,ok])=>!ok).map(([label])=>label);
  if(!r.proof.length)issues.push('bulletin de souscription signé');
@@ -501,15 +501,15 @@ function paymentDetail(r){
  const box=el('div','');box.className='demo-note';box.append(el('p','Montant souscrit : '+money(r.qty*100000)),el('p','Montant déclaré payé : '+money(r.paid)),el('p','Encaissement bancaire confirmé : '+money(r.payOK?r.paid:0)),el('p','Reste à payer selon la déclaration : '+money(Math.max(0,r.qty*100000-r.paid))),el('p','Reste sur montants confirmés : '+money(Math.max(0,r.qty*100000-(r.payOK?r.paid:0)))));
  if(!r.payOK){const p=el('p','⏳ Paiement en attente de vérification bancaire.');p.style.color='#946200';box.append(p);}return box;
 }
-function statusBox(r){let box=el('div','');box.className='status-box '+(r.sentAt||r.confirmation==='total'?'ok':r.status==='À corriger'||r.status==='Annulé'?'bad':'pending');box.append(el('strong','Statut du dossier : '+status(r)));if(!['Brouillon','Annulé'].includes(r.status)){box.append(el('p',(r.docOK?'✓':'○')+' Documents '+(r.docOK?'conformes':'à vérifier')),el('p',(r.payOK?'✓':'○')+' Encaissement bancaire '+(r.payOK?'confirmé':'à vérifier')),el('p','Bulletin signé : '+(r.proof.length?(r.docOK?'contrôlé et conforme':'joint — à contrôler'):'non fourni')),el('p','Confirmation administrative : '+(r.confirmation==='total'?'dossier complet':r.confirmation==='partial'?'dossier partiel':'en attente')))}if(r.reason)box.append(el('p','Message Administration : '+r.reason));if(!['Annulé','Brouillon'].includes(r.status)){const issues=missingItems(r);const p=el('p',issues.length?'Éléments manquants ou à corriger : '+issues.join(' ; '):(r.docOK?'Éléments renseignés — documents contrôlés et conformes.':'Éléments renseignés — conformité des pièces à contrôler.'));p.style.color=issues.length?'#a12727':'#176b44';box.append(p);}return box}
+function statusBox(r){let box=el('div','');box.className='status-box '+(dossierFinal(r)&&dossierPaid(r)?'ok':r.status==='À corriger'||r.status==='Annulé'||(r.status!=='Brouillon'&&missingItems(r).length)?'bad':'pending');box.append(el('strong','Statut du dossier : '+status(r)));if(!['Brouillon','Annulé'].includes(r.status)){box.append(el('p',(r.docOK?'✓':'○')+' Documents '+(r.docOK?'conformes':'à vérifier')),el('p',(r.payOK?'✓':'○')+' Encaissement bancaire '+(r.payOK?'confirmé':'à vérifier')),el('p','Bulletin signé : '+(r.proof.length?(r.docOK?'contrôlé et conforme':'joint — à contrôler'):'non fourni')),el('p','Confirmation administrative : '+(r.confirmation==='total'?'dossier complet':r.confirmation==='partial'?'dossier partiel':'en attente')))}if(r.reason)box.append(el('p','Message Administration : '+r.reason));if(!['Annulé','Brouillon'].includes(r.status)){const issues=missingItems(r);const p=el('p',issues.length?'Éléments manquants ou à corriger : '+issues.join(' ; '):(r.docOK?'Éléments renseignés — documents contrôlés et conformes.':'Éléments renseignés — conformité des pièces à contrôler.'));p.style.color=issues.length?'#a12727':'#176b44';box.append(p);}return box}
 function attestCard(r){let a=el('div','');a.className='attestation-document';a.append(el('h3','Documents officiels transmis par la SRPGE'),el('p','Documents établis par l’administration pour cette souscription (attestation de souscription ou de paiement, selon le cas). Consultez le contenu du document reçu.'));for(let f of r.official||[])fileRow(a,f);return a}
 function checkLine(label,checked){let lab=el('label',label);lab.className='check-line';let input=document.createElement('input');input.type='checkbox';input.checked=checked;lab.prepend(input);return [lab,input]}
 const adminTabs=[['todo','À traiter'],['partial','Partiels'],['finalize','À finaliser'],['done','Terminés'],['registered','Inscrits'],['cancelled','Annulés'],['all','Tous']];
 function dossierBucket(r){
  if(r.status==='Annulé')return 'cancelled';
  if(r.status==='Brouillon')return 'draft';
- if(r.status==='Documents officiels envoyés'&&r.sentAt)return 'done';
- if(r.status==='Validé'||r.confirmation==='total')return 'finalize';
+ if(r.status==='Documents officiels envoyés'&&r.sentAt)return missingItems(r).length?'todo':'done';
+ if(r.status==='Validé'||r.confirmation==='total')return missingItems(r).length?'todo':'finalize';
  if(r.status==='À corriger'||r.confirmation==='partial')return 'partial';
  return 'todo';
 }
@@ -651,6 +651,7 @@ function render(){
  a.append(el('small','Contrôle de version actif : un enregistrement fondé sur une ancienne version est refusé.'));
  const saveChecks=btn('Enregistrer les vérifications',async()=>{if(doc.checked&&!r.proof.length)return alert('Bulletin signé manquant : confirmez un dossier partiel.');const next = { ...r, docOK:doc.checked, payOK:bank.checked };
  if (r.confirmation==='total' && (!next.docOK || !next.payOK)) {
+  if(r.sentAt&&!confirm('Cette modification retirera les documents officiels précédemment transmis. Continuer ?'))return;
   Object.assign(next, {status:'Transmis',confirmation:null,sentAt:null,official:[]});
  }
  if(r.confirmation==='partial'){next.docOK=doc.checked&&r.proof.length>0;}
