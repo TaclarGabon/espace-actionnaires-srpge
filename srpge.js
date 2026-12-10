@@ -137,7 +137,7 @@ function renderShareAlerts(rows){
   renderShareAlerts(rows);
  };
  const root=$('share-account');if(root){root.querySelector('[data-alert-panel]')?.remove();const panel=el('section','');panel.dataset.alertPanel='1';panel.className='demo-note';panel.style.marginTop='16px';panel.append(el('h3','Notifications de l’administration'+(unread?' ('+unread+' non lue(s))':'')));if(!alerts.length)panel.append(el('p','Aucune notification pour le moment.'));for(const n of alerts){const item=el('article','');item.style.cssText='border-top:1px solid #d5e0e9;padding:12px 0';item.append(el('strong',(seen[n.r.id]===n.stamp?'':'● ')+n.title+' — '+n.r.branch),el('p',n.message),btn(n.docs&&n.r.status!=='À corriger'?'Voir mes documents':'Voir la souscription',()=>jump(n)));panel.append(item);}root.append(panel);}
- const dash=$('registration-progress');if(dash){dash.querySelector('[data-alert-link]')?.remove();if(unread){const b=btn('🔔 '+unread+' notification(s) de la SRPGE',()=>show('account'));b.dataset.alertLink='1';b.style.cssText='background:#245e9e;color:white;border-radius:8px;padding:10px;margin-top:8px';dash.append(b);}}
+ const dash=$('registration-progress');if(dash){document.querySelector('[data-alert-link]')?.remove();if(unread){const b=btn('🔔 '+unread+' notification(s) de la SRPGE',()=>show('account'));b.dataset.alertLink='1';b.style.cssText='background:#245e9e;color:white;border-radius:8px;padding:10px;margin-top:8px';dash.before(b);}}
 }
 
 function updateShareJourney(){
@@ -204,7 +204,7 @@ function setLogin() {
 }
 
 function clearSession() {
- if(!ADMIN){$('nav').querySelector('[data-alert-count]')?.remove();$('nav').querySelector('button[data-page="account"]')?.setAttribute('aria-label','Profil');}
+ if(!ADMIN){document.querySelector('[data-alert-link]')?.remove();$('nav').querySelector('[data-alert-count]')?.remove();$('nav').querySelector('button[data-page="account"]')?.setAttribute('aria-label','Profil');}
  stopRecords?.();
  stopAdmin?.(); stopAudit?.(); stopProfiles?.();
  stopRecords = stopAdmin = stopAudit = stopProfiles = undefined;
@@ -418,6 +418,8 @@ function newSub(){if(!ADMIN&&!requireCompleteProfile())return;started=true;editi
 function validProfile(p){return profileFields.every(k=>p[k] && p[k].length<=(k==='address'?500:255)) && p.birth<=$('birth').max}
 function collect(){return {subscriptionDate:$('subscriptionDate').value,type:$('type').value,branch:$('branch').value,qty:Number($('qty').value),paid:amount(),paymode:$('paymode').value,entered:$('paid').value,proof:files($('type').value==='old'?'proof':'manualproof'),payment:files('payment'),profile:profile(),status:'Brouillon',docOK:false,payOK:false,reason:'',confirmation:null,sentAt:null,official:[]}}function conditions(r){return [['Coordonnées de l’actionnaire', ['firstname','lastname','birth','address','city','country','phone','email'].every(k=>r.profile[k].trim())&&r.profile.birth<=new Date().toISOString().slice(0,10)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.profile.email),r.profile.fullname],['Type de souscription',['old','new'].includes(r.type),r.type==='old'?'Souscription existante':r.type==='new'?'Nouvelle souscription':'Non renseigné'],['Projet',r.branch,r.branch],['Date de souscription',validDate(r.subscriptionDate),displayDate(r.subscriptionDate)],['Nombre d’actions',Number.isSafeInteger(r.qty)&&r.qty<=40&&r.qty>0,fmt(r.qty)],['Situation du paiement (obligatoire)',paymentChoiceValid(r),r.paymode==='total'?'Totalité déclarée payée':r.paymode==='other'?'Paiement partiel / autre montant déclaré':'Choix non renseigné'],['Montant déclaré payé',paymentChoiceValid(r),money(r.paid)],['Fiche de souscription (facultative)',true,r.proof],['Justificatifs de paiement (obligatoires)',r.payment.length>0,r.payment]]}function paymentChoiceValid(r){return r.entered!==''&&Number.isSafeInteger(r.paid)&&r.paid>0&&r.paid<=r.qty*100000&&(r.paymode==='other'||(r.paymode==='total'&&r.paid===r.qty*100000));}
 $('qty').max='40';$('qty').min='1';$('qty').step='1';if(!ADMIN)$('qty').closest('label').after(el('small','De 1 à 40 actions par déclaration (plafond de 4 000 000 FCFA).'));
+if(!ADMIN)$('type').closest('label').after(el('small','Souscription existante : déclarer un engagement déjà effectué. Nouvelle souscription : enregistrer un nouvel engagement.'));
+
 const payMode=$('paymode');payMode.required=true;payMode.options[0].textContent='— Choix obligatoire —';payMode.options[2].textContent='J’ai effectué un paiement partiel / autre montant';
 payMode.closest('label').firstChild.textContent='Situation du paiement (obligatoire)';
 $('paid').closest('label').firstChild.textContent='Montant déclaré payé (FCFA)';
