@@ -47,8 +47,7 @@ export async function saveProfileData(uid, profile, identity) {
  const expiry=Timestamp.fromDate(new Date(identity.expiry+'T00:00:00Z'));
  let fileId=identity.fileId;
  if(identity.file instanceof File){
-  const file=identity.file;
-  if(!file.size||file.size>FILE_LIMIT||!['application/pdf',...imageTypes].includes(file.type))throw Error('Copie non acceptée. PDF, JPEG, PNG ou WebP, 10 Mo maximum.');
+  const file=await prepareAttachment(identity.file);
   fileId=crypto.randomUUID();
   await uploadBytes(ref(storage,'identity-copies/'+uid+'/'+fileId),file,{contentType:file.type});
  }
@@ -90,36 +89,73 @@ function auditKind(before, after) {
 }
 
 export const FILE_LIMIT = 10_000_000;
-const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
-
-async function prepareFile(file) {
-  if (!file.size || !['application/pdf', ...imageTypes].includes(file.type)) {
-    throw Error('Format non accepté : ' + file.name + '. Utilisez PDF, JPEG, PNG ou WebP.');
+export const FILE_ACCEPT='application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif';
+const imageTypes = ['image/jpeg','image/png','image/webp'];
+const cache=new WeakMap();
+function signature(bytes){
+ const starts=s=>s.every((v,i)=>bytes[i]===v);
+ if(starts([37,80,68,70,45]))return 'application/pdf';
+ if(starts([137,80,78,71,13,10,26,10]))return 'image/png';
+ if(starts([255,216,255]))return 'image/jpeg';
+ if(starts([82,73,70,70])&&bytes[8]===87&&bytes[9]===69&&bytes[10]===66&&bytes[11]===80)return 'image/webp';
+ return null;
+}
+async function decodeImage(file){
+ if(typeof createImageBitmap==='function'){try{const b=await createImageBitmap(file);return {image:b,width:b.width,height:b.height,close:()=>b.close()};}catch(_){}}
+ const url=URL.createObjectURL(file);
+ try{const img=new Image();img.src=url;await img.decode();return {image:img,width:img.naturalWidth,height:img.naturalHeight,close:()=>URL.revokeObjectURL(url)};}
+ catch(e){URL.revokeObjectURL(url);throw e;}
+}
+async function jpegFromImage(file){
+ const decoded=await decodeImage(file);
+ try{
+  if(!decoded.width||!decoded.height||decoded.width*decoded.height>60_000_000)throw Error('Image trop grande. Prenez une photo de résolution inférieure.');
+  const canvas=document.createElement('canvas'),scale=Math.min(1,3200/Math.max(decoded.width,decoded.height));
+  canvas.width=Math.max(1,Math.round(decoded.width*scale));canvas.height=Math.max(1,Math.round(decoded.height*scale));
+  const ctx=canvas.getContext('2d');if(!ctx)throw Error('Conversion indisponible sur cet appareil.');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(decoded.image,0,0,canvas.width,canvas.height);
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.92));
+  if(!blob)throw Error('Conversion JPEG impossible.');
+  return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});
+ }finally{decoded.close();}
+}
+async function convertAttachment(file){
+ if(!(file instanceof File)||!file.size||file.size>30_000_000)throw Error('Pièce vide ou trop volumineuse (30 Mo avant conversion).');
+ const bytes=new Uint8Array(await file.slice(0,128).arrayBuffer());
+ let type=signature(bytes),output=file;
+ const brand=String.fromCharCode(...bytes.slice(4,Math.min(bytes.length,64)));
+ const heic=!type&&brand.startsWith('ftyp')&&(/heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1/.test(brand));
+ if(heic){
+  try{output=await jpegFromImage(new File([file],file.name,{type:'image/heic'}));}
+  catch(_){
+   try{
+    // Decoder local, pinned at build time. No document is sent to a conversion service.
+    const {heicTo,isHeic}=await import('./vendor/heic-to/csp/heic-to.js');
+    if(!await isHeic(file))throw Error('HEIF non reconnu');
+    const blob=await heicTo({blob:file,type:'image/jpeg',quality:0.92});
+    output=await jpegFromImage(new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'}));
+   }catch(e){throw Error('Photo HEIC/HEIF non lisible sur cet appareil. Réessayez en JPEG ou choisissez Réglages > Appareil photo > Formats > Le plus compatible sur iPhone.');}
   }
-  let output = file;
-  if (imageTypes.includes(file.type) && file.size > 1_000_000) {
-    const bitmap = await createImageBitmap(file);
-    try {
-      const canvas = document.createElement('canvas');
-      const scale = Math.min(1, 3200 / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const compressed = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
-      if (compressed && compressed.size < file.size) {
-        output = new File([compressed], file.name.replace(/\.[^.]+$/, '') + '.jpg', {
-          type: 'image/jpeg'
-        });
-      }
-    } finally {
-      bitmap.close();
-    }
+ }else if(type){
+  const suffix={'application/pdf':'.pdf','image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'}[type];
+  const extensions={'application/pdf':/\.pdf$/i,'image/jpeg':/\.jpe?g$/i,'image/png':/\.png$/i,'image/webp':/\.webp$/i};
+  if(type!==file.type||!extensions[type].test(file.name))output=new File([file],file.name.replace(/\.[^.]+$/,'')+suffix,{type});
+  if(imageTypes.includes(type)){
+   // Check decoding immediately; compress large images only when useful.
+   let checked;
+   try{checked=await decodeImage(output);if(!checked.width||!checked.height||checked.width*checked.height>60_000_000)throw Error('Dimensions non prises en charge.');}
+   catch(e){throw Error('Image illisible : '+file.name);}finally{checked?.close();}
+   if(output.size>1_000_000){try{const jpeg=await jpegFromImage(output);if(jpeg.size<output.size)output=jpeg;}catch(e){if(output.size>FILE_LIMIT)throw e;}}
   }
-  if (output.size > FILE_LIMIT) throw Error('La pièce dépasse 10 Mo : ' + file.name);
-  return output;
+ }else throw Error('Format non accepté : '+file.name+'. Utilisez PDF, JPEG, PNG, WebP, HEIC ou HEIF.');
+ if(output.size>FILE_LIMIT)throw Error('La pièce dépasse 10 Mo après traitement : '+file.name);
+ if(signature(new Uint8Array(await output.slice(0,12).arrayBuffer()))!==output.type)throw Error('Format de sortie non valide.');
+ return output;
+}
+export async function prepareAttachment(file){
+ if(cache.has(file))return cache.get(file);
+ const task=convertAttachment(file);cache.set(file,task);
+ try{const output=await task;cache.set(output,Promise.resolve(output));return output;}catch(e){cache.delete(file);throw e;}
 }
 
 const fileRef = (uid, dossierId, category, fileId) =>
@@ -146,7 +182,7 @@ export async function saveRecord(uid, record, previous) {
         data[category][item.id] = item.name;
         continue;
       }
-      const file = await prepareFile(item);
+      const file = await prepareAttachment(item);
       const fileId = crypto.randomUUID();
       data[category][fileId] = file.name.slice(0, 255);
       uploads.push({ pointer: fileRef(owner, pointer.id, category, fileId), file });
