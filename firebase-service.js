@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, query, where,
-  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, updateDoc, writeBatch, runTransaction, serverTimestamp
+  onSnapshot, getDocFromServer, getDocsFromServer, setDoc, updateDoc, writeBatch, runTransaction, serverTimestamp, Timestamp
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {
   getStorage, connectStorageEmulator, ref, uploadBytes, getBlob
@@ -43,9 +43,20 @@ const identityRef = uid => doc(db, 'srpge_identity', uid);
 export const loadIdentity = async uid => (await getDocFromServer(identityRef(uid))).data() || null;
 export async function saveProfileData(uid, profile, identity) {
  if(auth.currentUser?.uid!==uid||adminPage)throw Error('Session non autorisée.');
- const batch=writeBatch(db);batch.set(users(uid),{...profile,registrationComplete:true});
- batch.set(identityRef(uid),{type:identity.type,number:identity.number});
+ const expiry=Timestamp.fromDate(new Date(identity.expiry+'T00:00:00Z'));
+ let fileId=identity.fileId;
+ if(identity.file instanceof File){
+  const file=identity.file;
+  if(!file.size||file.size>FILE_LIMIT||!['application/pdf',...imageTypes].includes(file.type))throw Error('Copie non acceptée. PDF, JPEG, PNG ou WebP, 10 Mo maximum.');
+  fileId=crypto.randomUUID();
+  await uploadBytes(ref(storage,'identity-copies/'+uid+'/'+fileId),file,{contentType:file.type});
+ }
+ if(auth.currentUser?.uid!==uid)throw Error('Session modifiée.');
+ const data={type:identity.type,number:identity.number,expiry,fileId};
+ const batch=writeBatch(db);batch.set(users(uid),{...profile,registrationComplete:true,identityExpiresAt:expiry});
+ batch.set(identityRef(uid),data);
  await batch.commit();
+ return data;
 }
 export async function deleteDraft(uid,record){
  if(adminPage||auth.currentUser?.uid!==uid||!record?.id)throw Error('Session non autorisée.');
@@ -114,7 +125,7 @@ const fileRef = (uid, dossierId, category, fileId) =>
   ref(storage, `dossiers/${uid}/${dossierId}/${category}/${fileId}`);
 
 export function downloadAttachment(file) {
-  return getBlob(fileRef(file.uid, file.dossierId, file.category, file.id), FILE_LIMIT);
+  return getBlob(file.category==='identity'?ref(storage,'identity-copies/'+file.uid+'/'+file.id):fileRef(file.uid, file.dossierId, file.category, file.id), FILE_LIMIT);
 }
 
 export async function saveRecord(uid, record, previous) {

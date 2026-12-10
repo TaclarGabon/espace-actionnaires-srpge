@@ -24,7 +24,7 @@ service cloud.firestore {
     function validProfile(p) {
       return p is map
         && p.keys().hasOnly(['firstname', 'lastname', 'fullname', 'birth', 'address',
-                             'city', 'country', 'phone', 'email', 'registrationComplete'])
+                             'city', 'country', 'phone', 'email', 'registrationComplete','identityExpiresAt'])
         && requiredText(p.firstname, 255) && requiredText(p.lastname, 255)
         && requiredText(p.fullname, 255) && requiredText(p.address, 500)
         && requiredText(p.city, 255) && requiredText(p.country, 255)
@@ -33,15 +33,18 @@ service cloud.firestore {
     }
 
     function validIdentity(i) {
-      return i is map && i.keys().hasOnly(['type','number'])
+      return i is map && i.keys().hasOnly(['type','number','expiry','fileId'])
         && i.type in ['passport','cni'] && requiredText(i.number,64)
-        && i.number.matches('[^\\s]([^\\r\\n]*[^\\s])?');
+        && i.number.matches('[^\\s]([^\\r\\n]*[^\\s])?')
+        && i.expiry is timestamp && i.expiry == i.expiry.date() && i.expiry >= request.time.date()
+        && i.fileId is string && i.fileId.matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}');
     }
 
     function registeredProfile(uid, p) {
       let saved = get(/databases/$(database)/documents/srpge_users/$(uid)).data;
       return saved.registrationComplete == true
-        && p.diff(saved).affectedKeys().hasOnly(['registrationComplete']);
+        && saved.get('identityExpiresAt',null) is timestamp && saved.identityExpiresAt >= request.time.date()
+        && p.diff(saved).affectedKeys().hasOnly(['registrationComplete','identityExpiresAt']);
     }
 
     function validDossier(d) {
@@ -50,7 +53,7 @@ service cloud.firestore {
                                'status', 'docOK', 'payOK', 'reason', 'confirmation',
                                'sentAt', 'official', 'subscriptionDate', 'submittedAt', 'lastSubmittedAt'])
         && requiredText(d.uid, 128) && d.version is int && d.version > 0
-        && validProfile(d.profile) && !d.profile.keys().hasAny(['registrationComplete']) && d.type in ['old', 'new']
+        && validProfile(d.profile) && !d.profile.keys().hasAny(['registrationComplete','identityExpiresAt']) && d.type in ['old', 'new']
         && d.branch in ['', 'SRPGE – Capital social', 'G10 Village', 'G10 BTP',
                         'G10 Transport', 'G10 Automobile', 'G10 Multiservices',
                         'G10 Solutions technologiques', 'G10 Matériel informatique',
@@ -222,7 +225,9 @@ service cloud.firestore {
     match /srpge_identity/{uid} {
       allow get: if own(uid) || admin();
       allow create, update: if own(uid)
-        && validIdentity(request.resource.data);
+        && validIdentity(request.resource.data)
+        && getAfter(/databases/$(database)/documents/srpge_users/$(uid)).data.identityExpiresAt == request.resource.data.expiry
+        && getAfter(/databases/$(database)/documents/srpge_users/$(uid)).data.registrationComplete == true;
     }
 
     match /srpge_users/{uid} {
@@ -231,7 +236,8 @@ service cloud.firestore {
       allow create, update: if own(uid) && validProfile(request.resource.data)
         && request.resource.data.registrationComplete == true
         && request.resource.data.email == request.auth.token.email
-        && validIdentity(getAfter(/databases/$(database)/documents/srpge_identity/$(uid)).data);
+        && validIdentity(getAfter(/databases/$(database)/documents/srpge_identity/$(uid)).data)
+        && request.resource.data.identityExpiresAt == getAfter(/databases/$(database)/documents/srpge_identity/$(uid)).data.expiry;
     }
 
     match /dossiers/{id} {

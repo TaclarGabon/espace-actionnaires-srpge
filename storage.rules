@@ -29,6 +29,14 @@ service firebase.storage {
         && request.resource.contentType.matches('application/pdf|image/(jpeg|png|webp)');
     }
 
+    // Les copies d’identité ne sont ni listables, ni modifiables, ni publiques.
+    match /identity-copies/{uid}/{fileId} {
+      allow create: if own(uid) && resource == null && validFile(fileId)
+        && fileId.matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}');
+      allow get: if (own(uid) || admin())
+        && firestore.get(/databases/(default)/documents/srpge_identity/$(uid)).data.fileId == fileId;
+    }
+
     match /dossiers/{uid}/{id}/{category}/{fileId} {
       allow create: if resource == null && validFile(fileId) && (
         (category in ['proof', 'payment'] && own(uid) && id.matches('[0-9A-Za-z]{20}')

@@ -58,7 +58,7 @@ if(!ADMIN){
  });forgot.id='reset-password';$('registerbutton').before(forgot);setLoginMode('login');
 }
 let consolePage='dossiers',consoleSheet='people',gatewayOpened=false,adminActivity=[],stopActivity,activityTimer,activityDisplayTimer,sessionActivity=null,consultations=new Map(),activityGeneration=0,activityBusy=false;
-const expandedActivity=new Set(),activityPages=new Map();
+const activityPages=new Map();
 const consolePaths={dashboard:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 7v12h17l2-9H6l-3 9"/>',users:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-3a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v3M16 5a3 3 0 0 1 0 6M18 14a4 4 0 0 1 3 4v2"/>',shield:'<path d="M12 3 3 7v5c0 5 5 8 9 10 4-2 9-5 9-10V7zM8 12l3 3 5-6"/>',sheet:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 12h8M8 16h8M12 12v7"/>',inbox:'<path d="M3 4h18l1 11v5H2v-5zM2 14h6l2 3h4l2-3h6"/>',alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 17h.01"/>',file:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 15l3 3 5-6"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',x:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',all:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>'};const consoleIcon=k=>'<span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24">'+consolePaths[k]+'</svg></span>';
 
 const consoleStages=[{id:'todo',label:'À traiter',c:'#2165b0',t:'#edf5ff',icon:'inbox'},{id:'partial',label:'Partiels',c:'#ad690b',t:'#fff5e3',icon:'alert'},{id:'final',label:'À finaliser',c:'#7652ac',t:'#f4effc',icon:'file'},{id:'done',label:'Terminés',c:'#16784b',t:'#eaf7ef',icon:'check'},{id:'cancel',label:'Annulés',c:'#b13f47',t:'#fceff0',icon:'x'},{id:'all',label:'Tous',c:'#536a85',t:'#edf2f7',icon:'all'}];const consoleMenus=[['dashboard','Tableau de bord','dashboard'],['dossiers','Dossiers','folder'],['people','Actionnaires','users'],['admins','Administrateurs','shield'],['excel','Export Excel','sheet']];
@@ -89,7 +89,7 @@ function dossierFinal(r){return r.status==='Documents officiels envoyés'&&!!r.s
 function dossierPaid(r){return r.payOK&&r.qty>0&&r.paid===r.qty*100000;}
 function personState(profile,rows){
  const active=rows.filter(r=>!['Brouillon','Annulé'].includes(r.status));
- if(profile.registrationComplete!==true)return {key:'incomplete',label:'Profil à compléter',color:'orange'};
+ if(profile.registrationComplete!==true||!validExpiry(expiryDate(profile.identityExpiresAt)))return {key:'incomplete',label:'Profil / pièce d’identité à compléter ou renouveler',color:'orange'};
  if(!active.length)return {key:'registered',label:'Inscription complète — sans souscription active',color:'gray'};
  if(active.every(r=>dossierFinal(r)&&dossierPaid(r)))return {key:'current',label:'À jour — toutes les souscriptions finalisées et payées',color:'green'};
  if(active.some(r=>r.status==='À corriger'||missingItems(r).length>0))return {key:'processing',label:'Complément ou régularisation requis',color:'orange'};
@@ -115,7 +115,7 @@ function personStatusLabel(p){const n=el('strong',p.label);n.style.color=journey
 function normalizeSearch(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
 function updateShareJourney(){
  if(ADMIN)return;const node=$('share-journey');if(!node)return;node.replaceChildren();
- const own=records.filter(r=>r.uid===activeUid),p=personState({registrationComplete:registrationComplete()},own);
+ const own=records.filter(r=>r.uid===activeUid),p=personState({registrationComplete:registrationComplete(),identityExpiresAt:savedProfile?.identityExpiresAt},own);
  const title=personStatusLabel(p);node.append(title);
  const active=own.filter(r=>!['Brouillon','Annulé'].includes(r.status));node.append(el('p',active.length+' souscription(s) active(s) · '+active.filter(dossierFinal).length+' finalisée(s).'));
 }
@@ -180,7 +180,7 @@ function clearSession() {
  stopRecords?.();
  stopAdmin?.(); stopAudit?.(); stopProfiles?.();
  stopRecords = stopAdmin = stopAudit = stopProfiles = undefined;
- allProfiles=[]; expandedArchives.clear(); adminTab='all';adminFilter='';peopleFilter='';peopleSearch='';adminEdits.clear();if(ADMIN){stopActivity?.();clearInterval(activityTimer);clearInterval(activityDisplayTimer);activityGeneration++;activityBusy=false;sessionActivity=null;consultations.clear();expandedActivity.clear();activityPages.clear();adminActivity=[];$('direction').append($('reviews'));$('console-content').replaceChildren();$('admin-identity').textContent='';$('admin-avatar').textContent='—';consolePage='dossiers';}
+ allProfiles=[]; expandedArchives.clear(); adminTab='all';adminFilter='';peopleFilter='';peopleSearch='';adminEdits.clear();if(ADMIN){stopActivity?.();clearInterval(activityTimer);clearInterval(activityDisplayTimer);activityGeneration++;activityBusy=false;sessionActivity=null;consultations.clear();activityPages.clear();adminActivity=[];$('direction').append($('reviews'));$('console-content').replaceChildren();$('admin-identity').textContent='';$('admin-avatar').textContent='—';consolePage='dossiers';}
  adminEvents=[]; adminName=''; document.getElementById('connected-admin')?.remove();
  activeUid = null;
  records = [];
@@ -194,7 +194,7 @@ function clearSession() {
   $(id).replaceChildren();
  }
  for (const key of profileFields) $(key).value = '';
- savedIdentity=null;if(!ADMIN){$('identity-type').value='';$('identity-number').value='';updateIdentityLabel();}
+ savedIdentity=null;if(!ADMIN){$('identity-type').value='';$('identity-number').value='';$('identity-expiry').value='';$('identity-file').value='';updateIdentityLabel();identityCopyStatus();}
  $('subform').reset();
  $('welcome').textContent = '';
  refreshProfileBadge();
@@ -202,16 +202,20 @@ function clearSession() {
 
 let savedIdentity=null;
 function identityLabel(type){return type==='passport'?'Numéro de passeport':type==='cni'?'Numéro de la carte nationale d’identité':'Numéro de la pièce d’identité';}
-function validIdentity(value){return !!value&&['passport','cni'].includes(value.type)&&typeof value.number==='string'&&value.number.length>=1&&value.number.length<=64&&value.number.trim()===value.number&&!/[\x00-\x1f\x7f]/.test(value.number);}
-function identityFromForm(){return {type:$('identity-type').value,number:$('identity-number').value.trim()};}
+function expiryDate(value){return value?.toDate?value.toDate().toISOString().slice(0,10):typeof value==='string'?value:'';}
+function validExpiry(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;const dt=new Date(value+'T00:00:00Z');return !Number.isNaN(dt.getTime())&&dt.toISOString().slice(0,10)===value&&value>=new Date().toISOString().slice(0,10);}
+function validIdentity(value){return !!value&&['passport','cni'].includes(value.type)&&typeof value.number==='string'&&value.number.length>=1&&value.number.length<=64&&value.number.trim()===value.number&&!/[\x00-\x1f\x7f]/.test(value.number)&&validExpiry(expiryDate(value.expiry))&&(value.file instanceof File||/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.fileId||''));}
+function identityFromForm(){const type=$('identity-type').value,number=$('identity-number').value.trim(),expiry=$('identity-expiry').value,file=$('identity-file').files[0]||null;const same=savedIdentity?.type===type&&savedIdentity?.number===number&&expiryDate(savedIdentity?.expiry)===expiry;return {type,number,expiry,file,fileId:same?savedIdentity?.fileId||'':''};}
+function sameSavedIdentity(){const current=identityFromForm();return !!savedIdentity&&!current.file&&current.type===savedIdentity.type&&current.number===savedIdentity.number&&current.expiry===expiryDate(savedIdentity.expiry)&&current.fileId===savedIdentity.fileId;}
 function updateIdentityLabel(){if(ADMIN)return;const type=$('identity-type').value;$('identity-number-label').textContent=identityLabel(type);$('identity-number').disabled=!type;$('identity-number').required=!!type;}
-if(!ADMIN){$('identity-type').addEventListener('change',()=>{$('identity-number').value='';updateIdentityLabel();refreshProfileBadge();});$('identity-number').addEventListener('input',refreshProfileBadge);}
+function identityCopyStatus(){if(ADMIN)return;const node=$('identity-copy-status'),current=identityFromForm();node.replaceChildren();if(current.file){node.append(el('p','Nouvelle copie sélectionnée — enregistrez votre dossier.'));return;}if(current.fileId){node.append(el('p','Copie enregistrée'),btn('Voir ma pièce d’identité',()=>view({uid:activeUid,category:'identity',id:current.fileId,name:'piece-identite'})));}else node.append(el('p','Joignez la copie correspondant aux informations renseignées.'));}
+if(!ADMIN){$('identity-type').addEventListener('change',()=>{$('identity-number').value='';$('identity-expiry').value='';$('identity-file').value='';updateIdentityLabel();refreshProfileBadge();});for(const id of ['identity-number','identity-expiry','identity-file'])$(id).addEventListener(id==='identity-number'?'input':'change',refreshProfileBadge);}
 const profileFields = ['firstname','lastname','birth','address','city','country','phone','email','fullname'];
 const profileNav = !ADMIN ? document.querySelector('#app nav button[data-page="profile"]') : null;
-function registrationComplete(){return !!savedProfile&&savedProfile.registrationComplete===true&&validProfile(savedProfile)&&validIdentity(savedIdentity);}
+function registrationComplete(){return !!savedProfile&&savedProfile.registrationComplete===true&&validProfile(savedProfile)&&validIdentity(savedIdentity)&&validExpiry(expiryDate(savedProfile.identityExpiresAt));}
 function requireCompleteProfile(){
  if(ADMIN)return true;
- const same=registrationComplete()&&profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k])&&identityFromForm().type===savedIdentity.type&&identityFromForm().number===savedIdentity.number;
+ const same=registrationComplete()&&profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k])&&sameSavedIdentity();
  if(same)return true;
  show('profile');alert('Veuillez compléter et enregistrer votre dossier personnel avant de déclarer ou modifier une souscription.');return false;
 }
@@ -231,7 +235,7 @@ function registrationProgress(){
 }
 function refreshProfileBadge(){
  if(!profileNav)return;
- const currentIdentity=identityFromForm();const complete=registrationComplete() && profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k]) && validIdentity(savedIdentity) && currentIdentity.type===savedIdentity.type && currentIdentity.number===savedIdentity.number;
+ identityCopyStatus();const complete=registrationComplete() && profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k]) && sameSavedIdentity();
  profileNav.classList.toggle('profile-complete',complete);profileNav.title=complete?'Dossier personnel complet':'Dossier personnel à compléter';profileNav.setAttribute('aria-label',complete?'Compléter mon dossier — complet':'Compléter mon dossier');registrationProgress();
 }
 for(const key of profileFields.filter(k=>k!=='fullname'))$(key).addEventListener('input',refreshProfileBadge);
@@ -289,7 +293,7 @@ onAuthStateChanged(auth, async user => {
   if (session !== current) return;
   for (const key of profileFields) $(key).value = saved?.[key] || '';
   $('email').value = user.email;
-  savedProfile=saved||null;savedIdentity=identity;$('identity-type').value=identity?.type||'';$('identity-number').value=identity?.number||'';updateIdentityLabel();refreshProfileBadge();
+  savedProfile=saved||null;savedIdentity=identity;$('identity-type').value=identity?.type||'';$('identity-number').value=identity?.number||'';$('identity-expiry').value=expiryDate(identity?.expiry);$('identity-file').value='';updateIdentityLabel();refreshProfileBadge();
   $('welcome').textContent = saved?.fullname ? 'Bienvenue, ' + saved.fullname : 'Bienvenue';
   activate();
  } catch (error) {
@@ -323,13 +327,13 @@ $('loginform').onsubmit = async event => {
 async function saveProfile() {
  const data = profile(),identity=identityFromForm();
  if (!validProfile(data)) return alert('Complétez toutes les coordonnées.');
- if(!validIdentity(identity))return alert('Choisissez Passeport ou Carte nationale d’identité et renseignez le numéro. Pour la recette, utilisez un numéro fictif.');
+ if(!validIdentity(identity))return alert('Renseignez le type, le numéro, la date d’expiration non échue et la copie correspondante. Utilisez uniquement des données fictives en recette.');
  if (!activeUid || saving) return;
  const uid = activeUid;
  saving = true;
  try {
-  await saveProfileData(uid, data, identity);
-  if (activeUid === uid) {savedProfile={...data,registrationComplete:true};savedIdentity=identity;refreshProfileBadge(); shareIdentity();updateShareJourney(); $('share-profile-saved').hidden=false;}
+  const saved=await saveProfileData(uid, data, identity);
+  if (activeUid === uid) {savedProfile={...data,registrationComplete:true,identityExpiresAt:saved.expiry};savedIdentity=saved;$('identity-file').value='';refreshProfileBadge(); shareIdentity();updateShareJourney(); $('share-profile-saved').hidden=false;}
  } catch (error) {
   alert('Enregistrement impossible : ' + error.message);
  } finally {
@@ -516,7 +520,6 @@ function dossierBucket(r){
 }
 function rowsForTab(rows,tab){return rows.filter(r=>tab==='all'?r.status!=='Brouillon':dossierBucket(r)===tab);}
 function adminControls(groups){
- for(const a of $('console-content').querySelectorAll('[data-activity-group]')){if(a.open)expandedActivity.add(a.dataset.activityGroup);else expandedActivity.delete(a.dataset.activityGroup);}
  if(adminFilter&&!groups.has(adminFilter))adminFilter='';const scope=records.filter(r=>r.status!=='Brouillon'&&(!adminFilter||r.uid===adminFilter));
  const root=$('console-content');$('direction').append($('reviews'));root.replaceChildren();
  $('nav').replaceChildren();for(const [id,label,ic] of consoleMenus){const button=ui('button',consolePage===id?'active':'');button.append(consoleIconNode(ic),document.createTextNode(label));button.onclick=()=>consoleGo(id);button.setAttribute('aria-current',consolePage===id?'page':'false');$('nav').append(button);}
@@ -578,11 +581,10 @@ function appendActivityGroups(parent,rows,kind){
  const grouped=groupActivityRows(rows).sort((a,b)=>activityName(a[1][0]).localeCompare(activityName(b[1][0]),'fr',{sensitivity:'base'}));
  if(!grouped.length){parent.append(ui('p','muted','Aucun historique enregistré.'));return;}
  for(const [uid,items] of grouped){
-  const key=kind+':'+uid,name=activityName(items[0]),group=accordion(''),summary=group.querySelector('summary'),label=ui('div','summary-main'),body=ui('div','details-body');
-  group.className='record';group.dataset.activityGroup=key;
+  const key=kind+':'+uid,name=activityName(items[0]),group=ui('section','panel'),label=ui('div','summary-main'),body=ui('div','details-body');
+  group.style.marginTop='12px';
   label.append(el('b',name),el('small',items.length+(kind==='session'?' session(s)':' consultation(s)')+' · Dernière : '+activityTime(items[0].startedAt)));
-  summary.append(label);group.open=expandedActivity.has(key);
-  group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedActivity.add(key);else expandedActivity.delete(key);}};
+  group.append(label);
   const draw=()=>{
    body.replaceChildren();const count=Math.min(items.length,activityPages.get(key)||20);
    const mapped=items.slice(0,count).map(a=>{
@@ -594,8 +596,7 @@ function appendActivityGroups(parent,rows,kind){
    body.append(consoleTable(kind==='session'?['Connexion','Déconnexion','Durée']:['Dossier','Ouverture','Fermeture','Durée'],mapped),ui('p','muted',count+' / '+items.length+' entrées affichées'));
    if(count<items.length){const more=ui('button','button secondary','Afficher 20 entrées supplémentaires');more.onclick=()=>{activityPages.set(key,count+20);draw();};body.append(more);}
   };
-  if(group.open)draw();
-  group.addEventListener('toggle',()=>{if(group.isConnected&&group.open&&!body.childElementCount)draw();});
+  draw();
   group.append(body);parent.append(group);
  }
 }
@@ -613,7 +614,7 @@ function identityViewer(uid){
  const button=btn('Consulter la pièce d’identité',async()=>{
   if(button.dataset.visible==='yes'){result.textContent='Pièce d’identité : masquée.';button.dataset.visible='no';button.textContent='Consulter la pièce d’identité';return;}
   const sessionUid=activeUid;button.disabled=true;
-  try{const id=await loadIdentity(uid);if(!box.isConnected||activeUid!==sessionUid)return;result.textContent=validIdentity(id)?identityLabel(id.type)+' : '+id.number:'Pièce d’identité non renseignée.';button.dataset.visible='yes';button.textContent='Masquer le numéro';}
+  try{const id=await loadIdentity(uid);if(!box.isConnected||activeUid!==sessionUid)return;result.replaceChildren();if(id?.number){result.append(el('span',identityLabel(id.type)+' : '+id.number),el('br',''),el('span','Expiration : '+displayDate(expiryDate(id.expiry))+' — '+(validIdentity(id)?'date non échue, copie à vérifier':'pièce à compléter ou renouveler')));if(id.fileId)result.append(el('br',''),btn('Ouvrir la copie',()=>view({uid,category:'identity',id:id.fileId,name:'piece-identite'})));}else result.textContent='Pièce d’identité non renseignée.';button.dataset.visible='yes';button.textContent='Masquer la pièce';}
   catch(e){if(box.isConnected&&activeUid===sessionUid)result.textContent='Consultation indisponible.';}finally{button.disabled=false;}
  });box.append(result,button);return box;
 }
@@ -656,7 +657,7 @@ function render(){
  for(let g of $('reviews').querySelectorAll('details')){if(g._groupKey!==undefined){if(g.open)expandedGroups.add(g._groupKey);else expandedGroups.delete(g._groupKey)}if(g._record){if(g.open)expandedSubs.add(g._record);else expandedSubs.delete(g._record)}}
  $('items').replaceChildren();$('reviews').replaceChildren();$('stats').replaceChildren();
  let active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
- let stats=[['Inscrits — profils complets',allProfiles.filter(p=>p.registrationComplete===true).length],['Souscripteurs actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
+ let stats=[['Inscrits — profils complets',allProfiles.filter(p=>p.registrationComplete===true&&validExpiry(expiryDate(p.identityExpiresAt))).length],['Souscripteurs actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
  for(let [label,v] of stats){let tile=el('div','');tile.className='stat-tile';tile.append(el('small',label),el('strong',v));$('stats').append(tile)}
  let own=records.filter(r=>r.uid===activeUid).sort(compareSubscriptionDate);if(!ADMIN){renderShareDashboard(own);renderOwnSummary(own);}if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
  for(const r of own.filter(r=>r.status!=='Annulé')){if(ADMIN)break;const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;$('items').append(d);}if(!ADMIN){const cancelled=own.filter(r=>r.status==='Annulé');if(cancelled.length){const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.className='sub';for(const r of cancelled){const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;archive.append(d);}$('items').append(archive);}$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){$('officialDocs').append(el('h3',r.branch),attestCard(r))}$('reviews').replaceChildren();$('stats').replaceChildren();return;}
