@@ -240,6 +240,82 @@ service cloud.firestore {
         && request.resource.data.identityExpiresAt == getAfter(/databases/$(database)/documents/srpge_identity/$(uid)).data.expiry;
     }
 
+
+    // Quotas cumulés : la migration doit être terminée avant toute variation de solde.
+    function contributes(d) {
+      return d != null && !(d.status in ['Brouillon','Annulé']);
+    }
+    function qtyFor(d, project) {
+      return contributes(d) && d.branch == project ? d.qty : 0;
+    }
+    function quotaChanges(before, after) {
+      return contributes(before) != contributes(after)
+        || (contributes(before) && contributes(after)
+            && (before.qty != after.qty || before.branch != after.branch));
+    }
+    function quotaLinked(id, before, after) {
+      let q = getAfter(/databases/$(database)/documents/srpge_quota/$(after.uid)).data;
+      return q.dossierId == id && q.dossierVersion == after.version;
+    }
+    function quotaValue(old, next, before, after, project) {
+      let n = next.get(project,0);
+      let prior = old.get(project,0);
+      return n is int && n >= 0
+        && n == prior - qtyFor(before,project) + qtyFor(after,project)
+        && (n <= 40 || n <= prior);
+    }
+    function quotaTotals(old, next, before, after) {
+      let p = before == null ? after.branch : before.branch;
+      let q = after.branch;
+      return next.diff(old).affectedKeys().hasOnly([p,q])
+        && quotaValue(old,next,before,after,p)
+        && (p == q || quotaValue(old,next,before,after,q));
+    }
+    function validQuota(uid, old, q) {
+      let path = /databases/$(database)/documents/dossiers/$(q.dossierId);
+      let before = exists(path) ? get(path).data : null;
+      let after = getAfter(path).data;
+      return get(/databases/$(database)/documents/srpge_config/quota_v12).data.ready == true
+        && q.keys().hasOnly(['totals','dossierId','dossierVersion'])
+        && q.totals is map && after.uid == uid
+        && (before == null ? after.version == 1 : (before.uid == uid && after.version == before.version + 1))
+        && q.dossierVersion == after.version
+        && quotaChanges(before,after)
+        && quotaTotals(old,q.totals,before,after);
+    }
+    match /srpge_quota/{uid} {
+      allow get: if own(uid) || admin();
+      allow create: if (own(uid) || admin()) && validQuota(uid,{},request.resource.data);
+      allow update: if (own(uid) || admin()) && validQuota(uid,resource.data.totals,request.resource.data);
+    }
+    function messageLinked(id, after) {
+      let m = getAfter(/databases/$(database)/documents/srpge_messages/$(after.uid)/items/$(id + '_' + string(after.version))).data;
+      return m.version == after.version && m.dossierId == id;
+    }
+    function validShareMessage(uid, messageId, m) {
+      let p = /databases/$(database)/documents/dossiers/$(m.dossierId);
+      let after = getAfter(p).data;
+      let before = exists(p) ? get(p).data : null;
+      return m.keys().hasOnly(['dossierId','version','branch','status','actor','reason','docOK','payOK','officialCount','at','readAt'])
+        && after.uid == uid && after.status != 'Brouillon'
+        && (before == null ? after.version == 1 : after.version == before.version + 1)
+        && messageId == m.dossierId + '_' + string(m.version)
+        && m.version == after.version && m.branch == after.branch && m.status == after.status
+        && m.reason == after.reason && m.docOK == after.docOK && m.payOK == after.payOK
+        && m.officialCount == after.official.size()
+        && m.at == request.time && m.readAt == null
+        && (existsAfter(/databases/$(database)/documents/admin_events/$(messageId))
+            ? (admin() && m.actor == 'administration')
+            : (own(uid) && m.actor == 'actionnaire'));
+    }
+    match /srpge_messages/{uid}/items/{messageId} {
+      allow get, list: if own(uid) || admin();
+      allow create: if (own(uid) || admin()) && validShareMessage(uid,messageId,request.resource.data);
+      allow update: if own(uid) && resource.data.readAt == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+        && request.resource.data.readAt == request.time;
+    }
+
     match /dossiers/{id} {
       allow get: if signedIn() && (resource == null || own(resource.data.uid)
         || (admin() && resource.data.status != 'Brouillon'));
@@ -251,7 +327,9 @@ service cloud.firestore {
         && registeredProfile(request.auth.uid, request.resource.data.profile)
         && request.resource.data.version == 1
         && request.resource.data.status in ['Brouillon', 'Transmis'] && noReview(request.resource.data)
-        && createDates(request.resource.data);
+        && createDates(request.resource.data)
+        && (!quotaChanges(null,request.resource.data) || quotaLinked(id,null,request.resource.data))
+        && (request.resource.data.status == 'Brouillon' || messageLinked(id,request.resource.data));
 
       allow delete: if own(resource.data.uid) && resource.data.status == 'Brouillon' && noReview(resource.data);
 
@@ -262,7 +340,12 @@ service cloud.firestore {
                 && request.resource.data.status in ['À corriger', 'Annulé']))
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.version == resource.data.version + 1
-        && (ownerEdit(resource.data, request.resource.data) || (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)));
+        && (!quotaChanges(resource.data,request.resource.data) || quotaLinked(id,resource.data,request.resource.data))
+        && (request.resource.data.status == 'Brouillon' || messageLinked(id,request.resource.data))
+        && (request.auth != null && request.auth.uid == resource.data.uid
+          && !existsAfter(/databases/$(database)/documents/admin_events/$(id + '_' + string(request.resource.data.version)))
+          ? ownerEdit(resource.data, request.resource.data)
+          : (adminEdit(resource.data, request.resource.data) && hasAudit(id, request.resource.data)));
     }
   }
 }
