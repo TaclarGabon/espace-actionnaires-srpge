@@ -263,7 +263,8 @@ service cloud.firestore {
     }
     function quotaLinked(id, before, after) {
       let q = getAfter(/databases/$(database)/documents/srpge_quota/$(after.uid)).data;
-      return q.dossierId == id && q.dossierVersion == after.version;
+      return get(/databases/$(database)/documents/srpge_config/quota_v12).data.ready == true
+        && q.dossierId == id && q.dossierVersion == after.version;
     }
     function quotaValue(old, next, before, after, project) {
       let n = next.get(project,0);
@@ -295,6 +296,12 @@ service cloud.firestore {
       allow get: if own(uid) || admin();
       allow create: if (own(uid) || admin()) && validQuota(uid,{},request.resource.data);
       allow update: if (own(uid) || admin()) && validQuota(uid,resource.data.totals,request.resource.data);
+    }
+    function finalQuotaOK(after) {
+      let q = getAfter(/databases/$(database)/documents/srpge_quota/$(after.uid)).data;
+      return get(/databases/$(database)/documents/srpge_config/quota_v12).data.ready == true
+        && q.totals.get(after.branch,0) >= after.qty
+        && q.totals.get(after.branch,0) <= 40;
     }
     function messageLinked(id, after) {
       let m = getAfter(/databases/$(database)/documents/srpge_messages/$(after.uid)/items/$(id + '_' + string(after.version))).data;
@@ -349,6 +356,7 @@ service cloud.firestore {
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.version == resource.data.version + 1
         && (!quotaChanges(resource.data,request.resource.data) || quotaLinked(id,resource.data,request.resource.data))
+        && (!(request.resource.data.status in ['Validé','Documents officiels envoyés']) || finalQuotaOK(request.resource.data))
         && (request.resource.data.status == 'Brouillon' || messageLinked(id,request.resource.data))
         // Une intervention administrative comporte obligatoirement son journal atomique.
         // Si un compte cumule les rôles, choisir une seule branche évite d'évaluer
