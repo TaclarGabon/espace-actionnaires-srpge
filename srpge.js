@@ -1,7 +1,7 @@
 import {
  auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged,
  watchActivity, openActivity, touchActivity, watchAdmin, loadProfile, loadIdentity, saveProfileData, deleteDraft, watchRecords, loadRecords, decodeRecord, saveRecord,
- downloadAttachment, prepareAttachment, FILE_ACCEPT, watchShareMessages, markShareMessageRead, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
+ downloadAttachment, prepareAttachment, FILE_ACCEPT, watchShareMessages, markShareMessageRead, loadShareMessages, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
 } from './firebase-service.js';
 
 
@@ -74,7 +74,7 @@ if(!ADMIN){
  $('registerbutton').type='button';$('registerbutton').onclick=()=>setLoginMode(registering?'login':'register');
  const forgot=btn('Mot de passe oublié ?',async()=>{
   const email=$('loginemail').value.trim();if(!email||!$('loginemail').checkValidity()){ $('loginerror').textContent='Renseignez votre adresse e-mail.';return;}
-  forgot.disabled=true;try{await sendPasswordResetEmail(auth,email);loginFeedback('Si un compte correspond à cette adresse, consultez votre messagerie.',true);}catch(error){loginFeedback(error.code==='auth/user-not-found'?'Si un compte correspond à cette adresse, consultez votre messagerie.':'Impossible de traiter la demande pour le moment. Réessayez.',error.code==='auth/user-not-found');}finally{forgot.disabled=false;}
+  forgot.disabled=true;try{await sendPasswordResetEmail(auth,email);loginFeedback('Si un compte correspond à cette adresse, consultez votre boîte de réception et vos courriers indésirables.',true);}catch(error){loginFeedback(error.code==='auth/user-not-found'?'Si un compte correspond à cette adresse, consultez votre boîte de réception et vos courriers indésirables.':'Impossible de traiter la demande pour le moment. Réessayez.',error.code==='auth/user-not-found');}finally{forgot.disabled=false;}
  });forgot.id='reset-password';$('registerbutton').before(forgot);setLoginMode('login');
 }
 let consolePage='dossiers',consoleSheet='people',gatewayOpened=false,adminActivity=[],stopActivity,activityTimer,activityDisplayTimer,sessionActivity=null,consultations=new Map(),activityGeneration=0,activityBusy=false;
@@ -719,6 +719,18 @@ function fillAudit(node,record){
  if(a.last)node.append(el('p','Dernière intervention administrative : '+auditText(a.last)+' · '+({annulation:'annulation',correction:'correction',validation:'validation',envoi:'envoi',verification:'vérifications'}[a.last.action]||a.last.action)));
 }
 function auditBlock(r){const node=el('div','');node.dataset.auditId=r.id;node.className='demo-note';fillAudit(node,r);return node;}
+function adminMessageHistory(r){
+ const root=el('details','');root.append(el('summary','Historique des échanges avec l’actionnaire'));
+ const content=el('div','');content.className='demo-note';root.append(content);
+ root.ontoggle=async()=>{if(!root.open||!root.isConnected)return;const uid=activeUid;content.replaceChildren(el('p','Chargement…'));try{
+  const messages=await loadShareMessages(r.uid,r.id);
+  if(!root.isConnected||activeUid!==uid||!ADMIN)return;
+  content.replaceChildren();if(!messages.length)content.append(el('p','Aucun échange historisé depuis la mise à jour.'));
+  for(const m of messages.sort((a,b)=>a.version-b.version)){const item=el('article','');item.style.cssText='border-top:1px solid #d5e0e9;padding:9px 0';item.append(el('strong',(m.actor==='administration'?'Administration':'Actionnaire')+' — '+m.status),el('p',displayTimestamp(m.at)),el('p',m.reason||'Statut enregistré.'),el('small',m.actor==='administration'?(m.readAt?'Lu le '+displayTimestamp(m.readAt):'Non lu'):'Transmission enregistrée'));content.append(item);}
+ }catch(e){if(root.isConnected&&activeUid===uid)content.replaceChildren(el('p','Historique indisponible. Réessayez.'));}};
+ return root;
+}
+
 function refreshAuditLabels(){for(const node of $('reviews').querySelectorAll('[data-audit-id]')){const r=records.find(x=>x.id===node.dataset.auditId);if(r)fillAudit(node,r);}}
 function subscriptionSummary(rows){
  const active=rows.filter(r=>!['Brouillon','Annulé'].includes(r.status));
@@ -765,7 +777,7 @@ function render(){
  group.append(identityViewer(groupKey));
  const totals=subscriptionSummary(visible),info=ui('div','totals');for(const [label,val] of [['Souscriptions actives affichées',totals.count],['Montant souscrit',money(totals.qty*100000)],['Paiements confirmés',money(totals.confirmed)]]){const x=el('div','');x.append(el('span',label),el('b',String(val)));info.append(x);}
  const groupBody=ui('div','details-body');for(const child of [...group.children].slice(1))groupBody.append(child);groupBody.append(info);group.append(groupBody);
- for(let r of rs){let a=accordion('');a.className='record';const top=a.querySelector('summary'),sm=ui('div','summary-main'),st=consoleStages.find(x=>x.id===consoleStageKey(r)),pill=ui('span','pill',st.label);pill.style.setProperty('--c',st.c);pill.style.setProperty('--tint',st.t);sm.append(el('b',r.branch),el('small',displayDate(r.subscriptionDate)+' · '+fmt(r.qty)+' action(s) · '+money(r.qty*100000)));top.append(sm,pill);a._record=r.id;a.open=expandedSubs.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedSubs.add(r.id);else expandedSubs.delete(r.id);syncConsultations();}};recap(a,r);a.append(paymentDetail(r),statusBox(r),nextBox(r,true),auditBlock(r));
+ for(let r of rs){let a=accordion('');a.className='record';const top=a.querySelector('summary'),sm=ui('div','summary-main'),st=consoleStages.find(x=>x.id===consoleStageKey(r)),pill=ui('span','pill',st.label);pill.style.setProperty('--c',st.c);pill.style.setProperty('--tint',st.t);sm.append(el('b',r.branch),el('small',displayDate(r.subscriptionDate)+' · '+fmt(r.qty)+' action(s) · '+money(r.qty*100000)));top.append(sm,pill);a._record=r.id;a.open=expandedSubs.has(r.id);a.ontoggle=()=>{if(a.isConnected){if(a.open)expandedSubs.add(r.id);else expandedSubs.delete(r.id);syncConsultations();}};recap(a,r);a.append(paymentDetail(r),statusBox(r),nextBox(r,true),auditBlock(r),adminMessageHistory(r));
  if(r.status!=='Annulé'){let [docLab,doc]=checkLine('Documents contrôlés et conformes (bulletin signé compris)',r.docOK),[bankLab,bank]=checkLine('Encaissement vérifié auprès de la banque',r.payOK);a.append(el('h3','Contrôle Administration'),docLab,bankLab);
  const draft=adminEdits.get(r.id),stale=!!draft&&draft.version!==r.version;
  if(stale){adminEdits.delete(r.id);const warning=el('p','⚠ Ce dossier a changé. Les anciennes saisies non enregistrées ne sont pas appliquées. Vérifiez la nouvelle version.');warning.style.color='#946200';a.append(warning);}
@@ -805,7 +817,7 @@ function render(){
   const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.dataset.cancelledArchive=groupKey;archive.open=expandedArchives.has(groupKey);
   archive.ontoggle=()=>{if(archive.isConnected){if(archive.open)expandedArchives.add(groupKey);else expandedArchives.delete(groupKey);}};
   archive.append(el('p','Conservés pour la traçabilité, hors dossiers actifs, statistiques et export Excel.'));
-  for(const r of cancelled){const a=accordion(r.branch+' · '+fmt(r.qty)+' action(s) · Annulé');recap(a,r);a.append(statusBox(r),auditBlock(r));archive.append(a);}
+  for(const r of cancelled){const a=accordion(r.branch+' · '+fmt(r.qty)+' action(s) · Annulé');recap(a,r);a.append(statusBox(r),auditBlock(r),adminMessageHistory(r));archive.append(a);}
   groupBody.append(archive);
  }
  $('reviews').append(group);
