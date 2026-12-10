@@ -164,6 +164,31 @@ export function downloadAttachment(file) {
   return getBlob(file.category==='identity'?ref(storage,'identity-copies/'+file.uid+'/'+file.id):fileRef(file.uid, file.dossierId, file.category, file.id), FILE_LIMIT);
 }
 
+
+const quotaRef=uid=>doc(db,'srpge_quota',uid);
+const messageRef=(uid,id,version)=>doc(db,'srpge_messages',uid,'items',id+'_'+version);
+const contribution=d=>d&&!['Brouillon','Annulé'].includes(d.status)?d.qty:0;
+function quotaChanges(before,after){const a=contribution(before),b=contribution(after);return a!==b||(a>0&&before.branch!==after.branch);}
+function nextQuotaTotals(old,before,after){
+ const next={...old};
+ if(contribution(before))next[before.branch]=(next[before.branch]||0)-contribution(before);
+ if(contribution(after))next[after.branch]=(next[after.branch]||0)+contribution(after);
+ for(const project of new Set([before?.branch,after.branch].filter(Boolean))){
+  const n=next[project]||0,previous=old[project]||0;
+  if(!Number.isSafeInteger(n)||n<0)throw Error('Compteur de souscription incohérent. Contactez l’administration.');
+  if(n>40&&n>=previous&&n!==previous)throw Error('Plafond atteint : 40 actions cumulées par projet ('+project+').');
+ }
+ return next;
+}
+export const watchShareMessages=(uid,next,error)=>onSnapshot(collection(db,'srpge_messages',uid,'items'),{includeMetadataChanges:true},snap=>{
+ if(!snap.metadata.hasPendingWrites&&!snap.metadata.fromCache)next(toRecords(snap));
+},error);
+export async function markShareMessageRead(uid,id){
+ if(adminPage||auth.currentUser?.uid!==uid)throw Error('Session non autorisée.');
+ const pointer=doc(db,'srpge_messages',uid,'items',id);
+ await runTransaction(db,async tx=>{const snap=await tx.get(pointer);if(snap.exists()&&snap.data().readAt==null)tx.update(pointer,{readAt:serverTimestamp()});});
+}
+
 export async function saveRecord(uid, record, previous) {
   const pointer = previous ? doc(dossiers, previous.id) : doc(dossiers);
   const owner = previous?.uid ?? uid;
@@ -200,6 +225,11 @@ export async function saveRecord(uid, record, previous) {
       throw Error('Le dossier a été modifié. Rouvrez-le pour consulter sa dernière version.');
     }
     const before=current.data();
+    let quotaUpdate=null;
+    if(quotaChanges(before,data)){
+      const pointerQuota=quotaRef(owner),snapshot=await transaction.get(pointerQuota),old=snapshot.data()?.totals||{};
+      quotaUpdate={pointer:pointerQuota,data:{totals:nextQuotaTotals(old,before,data),dossierId:pointer.id,dossierVersion:data.version}};
+    }
     if (!adminPage) {
       // Preserve server timestamps even when the owner edits a returned dossier.
       for(const key of ['submittedAt','lastSubmittedAt']) {
@@ -222,6 +252,12 @@ export async function saveRecord(uid, record, previous) {
         at:serverTimestamp()
       });
     }
+    if(quotaUpdate)transaction.set(quotaUpdate.pointer,quotaUpdate.data);
+    if(data.status!=='Brouillon')transaction.set(messageRef(owner,pointer.id,data.version),{
+      dossierId:pointer.id,version:data.version,branch:data.branch,status:data.status,actor:adminPage?'administration':'actionnaire',
+      reason:data.reason,docOK:data.docOK,payOK:data.payOK,officialCount:Object.keys(data.official).length,
+      at:serverTimestamp(),readAt:null
+    });
     transaction.set(pointer, data);
     // Le profil est enregistré uniquement par saveProfileData, jamais par un dossier.
   });
