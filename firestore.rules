@@ -53,7 +53,9 @@ service cloud.firestore {
                                'status', 'docOK', 'payOK', 'reason', 'confirmation',
                                'sentAt', 'official', 'subscriptionDate', 'submittedAt', 'lastSubmittedAt'])
         && requiredText(d.uid, 128) && d.version is int && d.version > 0
-        && validProfile(d.profile) && !d.profile.keys().hasAny(['registrationComplete','identityExpiresAt']) && d.type in ['old', 'new']
+        // Les créations et modifications du profil sont déjà contrôlées dans srpge_users.
+        // registeredProfile impose l’égalité ; l’administration ne peut pas modifier le profil d’un dossier.
+        && d.profile is map && !d.profile.keys().hasAny(['registrationComplete','identityExpiresAt']) && d.type in ['old', 'new']
         && d.branch in ['', 'SRPGE – Capital social', 'G10 Village', 'G10 BTP',
                         'G10 Transport', 'G10 Automobile', 'G10 Multiservices',
                         'G10 Solutions technologiques', 'G10 Matériel informatique',
@@ -183,7 +185,10 @@ service cloud.firestore {
         && e.actorName == identity.get('name', request.auth.token.email)
         && e.at == request.time && e.version == after.version
         && after.version == before.version + 1
-        && adminEdit(before, after) && validDossier(after)
+        && after.uid == before.uid
+        && before.status in ['Transmis','À corriger','Validé','Documents officiels envoyés']
+        && after.status != 'Brouillon'
+        && after.diff(before).affectedKeys().hasOnly(['version','status','docOK','payOK','reason','confirmation','sentAt','official'])
         && e.action == auditKind(before, after) && e.status == after.status
         && e.confirmation == after.confirmation && e.docOK == after.docOK && e.payOK == after.payOK;
     }
@@ -253,10 +258,9 @@ service cloud.firestore {
         || (contributes(before) && contributes(after)
             && (before.qty != after.qty || before.branch != after.branch));
     }
-    function quotaLinked(id, before, after) {
+    function quotaLinked(id, after) {
       let q = getAfter(/databases/$(database)/documents/srpge_quota/$(after.uid)).data;
-      return get(/databases/$(database)/documents/srpge_config/quota_v12).data.ready == true
-        && q.dossierId == id && q.dossierVersion == after.version;
+      return q.dossierId == id && q.dossierVersion == after.version;
     }
     function quotaValue(old, next, before, after, project) {
       let n = next.get(project,0);
@@ -335,7 +339,7 @@ service cloud.firestore {
         && request.resource.data.version == 1
         && request.resource.data.status in ['Brouillon', 'Transmis'] && noReview(request.resource.data)
         && createDates(request.resource.data)
-        && (!quotaChanges(null,request.resource.data) || quotaLinked(id,null,request.resource.data))
+        && (request.resource.data.status == 'Brouillon' || quotaLinked(id,request.resource.data))
         && (request.resource.data.status == 'Brouillon' || messageLinked(id,request.resource.data));
 
       allow delete: if own(resource.data.uid) && resource.data.status == 'Brouillon' && noReview(resource.data);
@@ -347,7 +351,7 @@ service cloud.firestore {
                 && request.resource.data.status in ['À corriger', 'Annulé']))
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.version == resource.data.version + 1
-        && (!quotaChanges(resource.data,request.resource.data) || quotaLinked(id,resource.data,request.resource.data))
+        && (!quotaChanges(resource.data,request.resource.data) || quotaLinked(id,request.resource.data))
         && (!(request.resource.data.status in ['Validé','Documents officiels envoyés']) || finalQuotaOK(request.resource.data))
         && (request.resource.data.status == 'Brouillon' || messageLinked(id,request.resource.data))
         && (request.auth != null && request.auth.uid == resource.data.uid
