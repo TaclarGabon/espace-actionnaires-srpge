@@ -176,7 +176,9 @@ function setLogin() {
  window.scrollTo(0, 0);
 }
 
+let stopEmailVerification=()=>{};
 function clearSession() {
+ stopEmailVerification();
  document.getElementById('verify-email-panel')?.remove();$('loginform').style.removeProperty('display');
  stopRecords?.();
  stopAdmin?.(); stopAudit?.(); stopProfiles?.();
@@ -254,16 +256,73 @@ function showRecords(raw) {
  render();
 }
 
+// La vérification est toujours effectuée par Firebase, jamais par un état local.
+function emailReturnSettings(){
+ const url=new URL(ADMIN?'/administration.html':'/',location.origin);
+ if(['localhost','127.0.0.1'].includes(location.hostname))return undefined;
+ return {url:url.href,handleCodeInApp:false};
+}
 function showEmailVerification(user){
+ stopEmailVerification();
  if(ADMIN){gatewayOpened=true;setLogin();}
  const form=$('loginform');form.style.display='none';
  document.getElementById('verify-email-panel')?.remove();
  const panel=el('div','');panel.id='verify-email-panel';panel.className='demo-note';
- const message=el('p','Confirmez votre adresse e-mail avant d’accéder aux dossiers. Consultez également les courriers indésirables.');
- message.setAttribute('role','status');
- const resend=btn('Envoyer / renvoyer le lien',async()=>{resend.disabled=true;try{await sendEmailVerification(user);message.textContent='Lien de confirmation envoyé à '+user.email+'. Consultez votre messagerie.';}catch(e){message.textContent='Envoi impossible. Vérifiez votre adresse ou réessayez plus tard.';}finally{resend.disabled=false;}});
- const check=btn('J’ai confirmé mon adresse',async()=>{check.disabled=true;try{await user.reload();if(!user.emailVerified){message.textContent='Adresse pas encore confirmée. Ouvrez le lien reçu par e-mail.';return;}await user.getIdToken(true);location.reload();}catch(e){message.textContent='Vérification indisponible. Réessayez.';}finally{check.disabled=false;}});
- panel.append(el('h3','Vérification de votre adresse e-mail'),message,resend,check,btn('Se déconnecter',async()=>{await signOut(auth);location.reload();}));form.after(panel);
+ const heading=el('h3','Vérification de votre adresse e-mail');
+ const message=el('p','Envoyez un lien à votre adresse, puis ouvrez le message reçu (y compris les courriers indésirables).');
+ message.setAttribute('role','status');message.setAttribute('aria-live','polite');
+ const address=el('p',user.email||'');
+ const controls=el('div','');controls.style.cssText='display:grid;gap:10px;margin-top:12px';
+ let disposed=false,busy=false,sending=false,verified=false,redirectTimer,interval,nextCheck=0,cooldown=0;
+ const cooldownKey='srpge-email-resend:'+user.uid;
+ try{cooldown=Number(sessionStorage.getItem(cooldownKey))||0;}catch(_){}
+ const active=()=>!disposed&&auth.currentUser?.uid===user.uid&&panel.isConnected;
+ const paint=()=>{
+  const seconds=Math.max(0,Math.ceil((cooldown-Date.now())/1000));
+  resend.disabled=verified||sending||seconds>0;
+  resend.textContent=verified?'Lien confirmé':sending?'Envoi en cours…':seconds?'Renvoyer le lien ('+seconds+' s)':cooldown?'Renvoyer le lien':'Envoyer le lien de vérification';
+  resend.style.opacity=resend.disabled?'0.55':'1';
+  check.disabled=!verified;check.style.opacity=verified?'1':'0.5';
+ };
+ const enter=()=>{if(active()&&verified)location.reload();};
+ const check=btn('J’ai confirmé mon adresse',enter);
+ const resend=btn('Envoyer le lien de vérification',async()=>{
+  if(!active()||sending||verified||Date.now()<cooldown)return;
+  sending=true;paint();
+  try{
+   await sendEmailVerification(user,emailReturnSettings());
+   if(!active())return;
+   cooldown=Date.now()+60000;try{sessionStorage.setItem(cooldownKey,String(cooldown));}catch(_){}
+   message.textContent='Lien envoyé. Ouvrez votre boîte de réception ou les courriers indésirables, puis cliquez sur le lien. La confirmation sera détectée automatiquement.';
+  }catch(e){if(active())message.textContent=e.code==='auth/too-many-requests'?'Trop de tentatives. Réessayez plus tard.':'Envoi impossible. Vérifiez votre connexion et réessayez.';}
+  finally{sending=false;if(active())paint();}
+ });
+ const logout=btn('Se déconnecter',async()=>{try{await signOut(auth);location.reload();}catch(e){if(active())message.textContent='Déconnexion impossible. Réessayez.';}});
+ for(const button of [resend,check,logout])button.style.cssText='width:100%;padding:12px;border-radius:8px;font:inherit;cursor:pointer';
+ resend.style.background='#245e9e';resend.style.color='white';resend.style.border='0';
+ check.style.background='#e8eef5';check.style.color='#17365e';check.style.border='1px solid #cbd5e1';
+ logout.style.background='transparent';logout.style.color='#245e9e';logout.style.border='1px solid #cbd5e1';
+ controls.append(resend,check,logout);panel.append(heading,address,message,controls);form.after(panel);paint();
+ if(cooldown>Date.now())message.textContent='Lien récemment envoyé. Consultez votre messagerie. La confirmation sera détectée automatiquement.';
+ async function refresh(){
+  if(!active()||busy||verified||document.hidden||Date.now()<nextCheck)return;
+  busy=true;nextCheck=Date.now()+5000;
+  try{
+   await user.reload();
+   if(!active()||!user.emailVerified)return;
+   await user.getIdToken(true);
+   if(!active())return;
+   verified=true;message.textContent='Adresse e-mail vérifiée. Ouverture de votre espace…';paint();
+   redirectTimer=setTimeout(enter,900);
+  }catch(e){if(active()&&e.code==='auth/user-disabled')message.textContent='Compte indisponible. Contactez la SRPGE.';}
+  finally{busy=false;}
+ }
+ const onFocus=()=>{void refresh();};
+ const onVisibility=()=>{if(!document.hidden)void refresh();};
+ window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onVisibility);
+ interval=setInterval(()=>{if(active()){paint();void refresh();}},1000);
+ stopEmailVerification=()=>{disposed=true;clearInterval(interval);clearTimeout(redirectTimer);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onVisibility);};
+ void refresh();
 }
 onAuthStateChanged(auth, async user => {
  const current = ++session;
@@ -326,13 +385,12 @@ $('loginform').onsubmit = async event => {
  $('loginerror').textContent = '';
  try {
   const authenticate = register ? createUserWithEmailAndPassword : signInWithEmailAndPassword;
-  const credential=await authenticate(auth, email, password);
-  if(register&&!credential.user.emailVerified){try{await sendEmailVerification(credential.user);const p=document.querySelector('#verify-email-panel [role="status"]');if(p)p.textContent='Lien envoyé. Consultez votre messagerie.';}catch(e){const p=document.querySelector('#verify-email-panel [role="status"]');if(p)p.textContent='Envoi automatique indisponible. Utilisez le bouton Envoyer / renvoyer le lien.';}}
+  await authenticate(auth, email, password);
   $('loginpass').value = '';if($('confirm-password'))$('confirm-password').value='';
  } catch (error) {
-  $('loginerror').textContent = ['auth/invalid-credential','auth/wrong-password','auth/user-not-found'].includes(error.code)
-   ? 'Adresse e-mail ou mot de passe incorrect.'
-   : 'Connexion impossible. Vérifiez vos identifiants et réessayez.';
+  $('loginerror').textContent = register
+   ? (error.code==='auth/weak-password'?'Choisissez un mot de passe plus robuste.':error.code==='auth/network-request-failed'?'Connexion réseau indisponible. Réessayez.':'Impossible de créer votre compte. Si vous avez déjà un compte SRPGE, utilisez « Déjà inscrit ? Me connecter » ou « Mot de passe oublié ».')
+   : (['auth/invalid-credential','auth/wrong-password','auth/user-not-found'].includes(error.code)?'Adresse e-mail ou mot de passe incorrect.':error.code==='auth/too-many-requests'?'Trop de tentatives. Réessayez plus tard.':'Connexion impossible. Vérifiez vos identifiants et réessayez.');
  } finally {
   buttons.forEach(button => button.disabled = false);
  }
