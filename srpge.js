@@ -54,7 +54,20 @@ function addFile(id){
  };
  row.append(input,btn('Annuler',()=>row.remove()),status);$(id).append(row);
 }
-function files(id){return [...$(id).children].map(x=>x.file).filter(Boolean)}function restore(id,fs){$(id).replaceChildren();for(let f of fs){let h=document.createElement('div');h.file=f;fileRow(h,f,()=>{h.remove();updateSubGuide();});$(id).append(h)}}function toggle(){const type=$('type').value;$('old').classList.toggle('hide',type!=='old');$('new').classList.toggle('hide',type!=='new');if(!ADMIN&&type){const source=$(type==='old'?'manualproof':'proof'),target=$(type==='old'?'proof':'manualproof');for(const row of [...source.children]){if(row.file)target.append(row);else row.remove();}}calc();if(!ADMIN&&editing?.payOK)$('paid').readOnly=true;}function amount(){return Number($('paid').value.replace(/\D/g,''))||0}function calc(){if(!ADMIN)updateShareCap();let t=Number($('qty').value)*100000,m=$('paymode').value;$('paid').readOnly=m!=='other';$('paid').value=m==='total'?fmt(t):m==='other'?($('paid').value.replace(/\D/g,'')?fmt(amount()):''):'';$('total').textContent=money(t);$('balance').textContent=money(Math.max(0,t-amount()))}
+function files(id){return [...$(id).children].map(x=>x.file).filter(Boolean)}function restore(id,fs){$(id).replaceChildren();for(let f of fs){let h=document.createElement('div');h.file=f;fileRow(h,f,()=>{h.remove();updateSubGuide();});$(id).append(h)}}function toggle(){const type=$('type').value;$('old').classList.toggle('hide',type!=='old');$('new').classList.toggle('hide',type!=='new');if(!ADMIN&&type){const source=$(type==='old'?'manualproof':'proof'),target=$(type==='old'?'proof':'manualproof');for(const row of [...source.children]){if(row.file)target.append(row);else row.remove();}}calc();if(!ADMIN&&editing?.payOK)$('paid').readOnly=true;}function amount(){return Number($('paid').value.replace(/\D/g,''))||0}function calc(){
+ const valid=ADMIN||updateShareCap(),m=$('paymode').value,paid=$('paid'),locked=!ADMIN&&!!editing?.payOK;
+ paid.readOnly=locked||m!=='other';
+ if(!valid){
+  if(!locked&&m==='total')paid.value='';
+  const empty=$('qty').value===''&&!$('qty').validity.badInput&&shareAvailable()>0;
+  $('total').textContent=empty?money(0):'—';
+  $('balance').textContent=empty?money(0):'—';
+  return;
+ }
+ const t=Number($('qty').value)*100000;
+ if(!locked)paid.value=m==='total'?fmt(t):m==='other'?(paid.value.replace(/\D/g,'')?fmt(amount()):''):'';
+ $('total').textContent=money(t);$('balance').textContent=money(Math.max(0,t-amount()));
+}
 
 let stopRecords, stopAdmin, stopAudit, stopProfiles, session = 0, saving = false, adminEvents=[], adminName='', allProfiles=[], expandedArchives=new Set(), adminTab='todo', adminFilter='', peopleFilter='',peopleSearch='',adminEdits=new Map();
 let registering=false;
@@ -164,10 +177,34 @@ function renderShareAlerts(rows){
 function shareAvailable(ignoreId=editing?.id){
  return Math.max(0,40-records.filter(r=>r.uid===activeUid&&r.id!==ignoreId&&!['Brouillon','Annulé'].includes(r.status)).reduce((sum,r)=>sum+Number(r.qty||0),0));
 }
+function shareQuantityError(value,available,badInput=false){
+ if(available===0)return 'Plafond atteint : aucune action SRPGE disponible.';
+ if(badInput)return 'Saisissez un nombre entier de 1 à '+available+'.';
+ if(value==='')return '';
+ const n=Number(value);
+ if(!Number.isSafeInteger(n)||n<1)return 'Saisissez un nombre entier de 1 à '+available+'.';
+ if(n>available)return 'Plafond dépassé : vous ne pouvez souscrire que '+available+' action(s) SRPGE au maximum.';
+ return '';
+}
 function updateShareCap(){
- if(ADMIN)return;const available=shareAvailable();
- $('qty').max=String(available);
- const hint=$('share-cap-hint');if(hint){hint.textContent='Actions SRPGE disponibles, tous projets confondus : '+available+' / 40.';hint.style.color=available===0?'#a12727':'#245e9e';}
+ if(ADMIN)return true;
+ const available=shareAvailable(),qty=$('qty'),hint=$('share-cap-hint');
+ const error=shareQuantityError(qty.value,available,qty.validity.badInput);
+ const valid=!error&&qty.value!==''&&validShareQuantity({qty:Number(qty.value)});
+ qty.max=String(available);
+ qty.setCustomValidity(error);
+ qty.setAttribute('aria-invalid',error?'true':'false');
+ qty.style.borderColor=error?'#a12727':'';
+ qty.style.backgroundColor=error?'#fff2f2':'';
+ if(hint){
+  hint.textContent=error||'Actions SRPGE disponibles, tous projets confondus : '+available+' / 40.';
+  hint.style.color=error?'#a12727':'#245e9e';
+  hint.style.fontWeight=error?'600':'';
+ }
+ $('save-draft').disabled=!valid;
+ const verify=$('subform').querySelector('button:not([type])');
+ if(verify)verify.disabled=!valid;
+ return valid;
 }
 function validShareQuantity(r){return Number.isSafeInteger(r.qty)&&r.qty>=1&&r.qty<=40&&r.qty<=shareAvailable();}
 
@@ -183,7 +220,7 @@ function updateSubGuide(){
  const type=$('type').value,date=$('subscriptionDate'),target=!type?$('type'):!$('branch').value?$('branch'):!validDate(date.value)?date:!Number.isSafeInteger(Number($('qty').value))||Number($('qty').value)<=0||Number($('qty').value)>shareAvailable()?$('qty'):!$('paymode').value?$('paymode'):!paymentChoiceValid({entered:$('paid').value,paid:amount(),qty:Number($('qty').value),paymode:$('paymode').value})?$('paid'):type==='new'&&!files('payment').length?$('payment'):editing?.status==='À corriger'&&!files(type==='old'?'proof':'manualproof').length?$(type==='old'?'proof':'manualproof'):$('subform').querySelector('button:not([type])');
  if(!target)return;
  const msg=target===date?'Indiquez la date initiale de votre souscription.':target.id==='type'?'Choisissez le type de souscription.':target.id==='branch'?'Choisissez le projet concerné.':target.id==='qty'?'Plafond global : '+shareAvailable()+' action(s) encore disponible(s), tous projets confondus.':target.id==='paymode'?'Choisissez votre situation de paiement.':target.id==='paid'?'Renseignez le montant déclaré payé.':target.id==='payment'?'Joignez le justificatif de paiement.':target.id==='proof'||target.id==='manualproof'?'Joignez le bulletin signé demandé.':'Vérifiez votre dossier, puis transmettez-le.';
- const hint=actionHint(msg);hint.id='sub-guide';(target.closest('label')||target).before(hint);
+ const hint=actionHint(msg);hint.id='sub-guide';const quotaError=target.id==='qty'?shareQuantityError($('qty').value,shareAvailable(),$('qty').validity.badInput):'';if(quotaError){hint.textContent='⚠ '+quotaError;hint.style.borderLeftColor='#a12727';hint.style.background='#fff2f2';hint.style.color='#a12727';}(target.closest('label')||target).before(hint);
 }
 function sharePill(r){if(r.status==='Annulé')return ['Annulé','red'];if(r.status==='Brouillon')return ['Brouillon','gray'];if(r.sentAt)return missingItems(r).length?['À régulariser','orange']:!dossierPaid(r)?['Finalisée — solde restant','orange']:['Finalisée','green'];if(r.status==='À corriger'||r.confirmation==='partial')return ['À compléter','orange'];if(r.confirmation==='total')return missingItems(r).length?['À régulariser','orange']:['Attente document officiel','blue'];return ['En cours','blue'];}
 function canEditOwn(r){return !!r&& (r.status==='Brouillon'||r.status==='À corriger'||(r.status==='Transmis'&&!r.docOK&&!r.payOK&&r.confirmation===null&&!r.sentAt));}
@@ -539,7 +576,7 @@ if (ADMIN) {consoleInit();setLogin();}else {initShare();if(new URLSearchParams(l
 function newSub(){if(!ADMIN&&!requireCompleteProfile())return;started=true;editing=null;pending=null;$('subform').reset();['proof','payment','manualproof'].forEach(id=>$(id).replaceChildren());updateEditNotice();toggle();if($('sub').classList.contains('hide'))show('sub');updateSubGuide()}function profile(){$('fullname').value=$('firstname').value.trim()+' '+$('lastname').value.trim();$('welcome').textContent='Bienvenue, '+$('fullname').value;return Object.fromEntries(['fullname','firstname','lastname','birth','address','city','country','phone','email'].map(k=>[k,$(k).value.trim()]))}
 function validProfile(p){return profileFields.every(k=>p[k] && p[k].length<=(k==='address'?500:255)) && p.birth<=$('birth').max}
 function collect(){return {subscriptionDate:$('subscriptionDate').value,type:$('type').value,branch:$('branch').value,qty:Number($('qty').value),paid:amount(),paymode:$('paymode').value,entered:$('paid').value,proof:files($('type').value==='old'?'proof':'manualproof'),payment:files('payment'),profile:profile(),status:'Brouillon',docOK:false,payOK:false,reason:'',confirmation:null,sentAt:null,official:[]}}function conditions(r){return [['Coordonnées de l’actionnaire', ['firstname','lastname','birth','address','city','country','phone','email'].every(k=>r.profile[k].trim())&&r.profile.birth<=new Date().toISOString().slice(0,10)&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.profile.email),r.profile.fullname],['Type de souscription',['old','new'].includes(r.type),r.type==='old'?'Souscription existante':r.type==='new'?'Nouvelle souscription':'Non renseigné'],['Projet',r.branch,r.branch],['Date de souscription',validDate(r.subscriptionDate),displayDate(r.subscriptionDate)],['Nombre d’actions',Number.isSafeInteger(r.qty)&&r.qty<=40&&r.qty>0,fmt(r.qty)],['Situation du paiement (obligatoire)',paymentChoiceValid(r),r.paymode==='total'?'Totalité déclarée payée':r.paymode==='other'?'Paiement partiel / autre montant déclaré':'Choix non renseigné'],['Montant déclaré payé',paymentChoiceValid(r),money(r.paid)],['Fiche de souscription (facultative)',true,r.proof],[r.type==='old'?'Justificatifs de paiement (si disponibles)':'Justificatifs de paiement (obligatoires)',r.type==='old'||r.payment.length>0,r.payment]]}function paymentChoiceValid(r){return r.entered!==''&&Number.isSafeInteger(r.paid)&&r.paid>0&&r.paid<=r.qty*100000&&(r.paymode==='other'||(r.paymode==='total'&&r.paid===r.qty*100000));}
-$('qty').max='40';$('qty').min='1';$('qty').step='1';if(!ADMIN){const hint=el('small','Maximum : 40 actions SRPGE cumulées par actionnaire, tous projets confondus.');hint.id='share-cap-hint';$('qty').closest('label').after(hint);$('branch').addEventListener('change',updateShareCap);}
+$('qty').max='40';$('qty').min='1';$('qty').step='1';if(!ADMIN){const hint=el('small','Maximum : 40 actions SRPGE cumulées par actionnaire, tous projets confondus.');hint.id='share-cap-hint';hint.setAttribute('aria-live','polite');$('qty').setAttribute('aria-describedby',hint.id);$('qty').closest('label').after(hint);$('branch').addEventListener('change',calc);}
 if(!ADMIN)$('type').closest('label').after(el('small','Souscription existante : déclarer un engagement déjà effectué. Nouvelle souscription : enregistrer un nouvel engagement.'));
 
 const payMode=$('paymode');payMode.required=true;payMode.options[0].textContent='— Choix obligatoire —';payMode.options[2].textContent='J’ai effectué un paiement partiel / autre montant';
@@ -839,7 +876,7 @@ function render(){
  let active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
  let stats=[['Inscrits — profils complets',allProfiles.filter(p=>p.registrationComplete===true&&p.identityIssuer==='GA'&&validExpiry(expiryDate(p.identityExpiresAt))).length],['Souscripteurs actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
  for(let [label,v] of stats){let tile=el('div','');tile.className='stat-tile';tile.append(el('small',label),el('strong',v));$('stats').append(tile)}
- let own=records.filter(r=>r.uid===activeUid).sort(compareSubscriptionDate);if(!ADMIN){updateShareCap();renderShareDashboard(own);renderOwnSummary(own);}if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
+ let own=records.filter(r=>r.uid===activeUid).sort(compareSubscriptionDate);if(!ADMIN){if(started){calc();updateSubGuide();}else updateShareCap();renderShareDashboard(own);renderOwnSummary(own);}if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
  for(const r of own.filter(r=>r.status!=='Annulé')){if(ADMIN)break;const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;$('items').append(d);}if(!ADMIN){const cancelled=own.filter(r=>r.status==='Annulé');if(cancelled.length){const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.className='sub';for(const r of cancelled){const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;archive.append(d);}$('items').append(archive);}$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){const heading=el('h3',r.branch);heading.dataset.alertDossier=r.id;$('officialDocs').append(heading,attestCard(r))}renderShareAlerts(own);$('reviews').replaceChildren();$('stats').replaceChildren();return;}
  const submitted=records.filter(r=>r.status!=='Brouillon');
  const groups=new Map();
