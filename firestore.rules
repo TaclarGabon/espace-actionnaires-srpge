@@ -24,7 +24,7 @@ service cloud.firestore {
     function validProfile(p) {
       return p is map
         && p.keys().hasOnly(['firstname', 'lastname', 'fullname', 'birth', 'address',
-                             'city', 'country', 'phone', 'email', 'registrationComplete','identityExpiresAt'])
+                             'city', 'country', 'phone', 'email', 'registrationComplete','identityExpiresAt','identityIssuer'])
         && requiredText(p.firstname, 255) && requiredText(p.lastname, 255)
         && requiredText(p.fullname, 255) && requiredText(p.address, 500)
         && requiredText(p.city, 255) && requiredText(p.country, 255)
@@ -33,18 +33,18 @@ service cloud.firestore {
     }
 
     function validIdentity(i) {
-      return i is map && i.keys().hasOnly(['type','number','expiry','fileId'])
-        && i.type in ['passport','cni'] && requiredText(i.number,64)
+      return i is map && i.keys().hasOnly(['type','number','expiry','fileId','issuer'])
+        && i.issuer == 'GA' && i.type in ['passport','cni'] && requiredText(i.number,64)
         && i.number.matches('[^\\s]([^\\r\\n]*[^\\s])?')
-        && i.expiry is timestamp && i.expiry == i.expiry.date() && i.expiry >= request.time.date()
+        && i.expiry is timestamp && i.expiry == i.expiry.date()
         && i.fileId is string && i.fileId.matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}');
     }
 
     function registeredProfile(uid, p) {
       let saved = get(/databases/$(database)/documents/srpge_users/$(uid)).data;
       return saved.registrationComplete == true
-        && saved.get('identityExpiresAt',null) is timestamp && saved.identityExpiresAt >= request.time.date()
-        && p.diff(saved).affectedKeys().hasOnly(['registrationComplete','identityExpiresAt']);
+        && saved.get('identityIssuer','') == 'GA' && saved.get('identityExpiresAt',null) is timestamp
+        && p.diff(saved).affectedKeys().hasOnly(['registrationComplete','identityExpiresAt','identityIssuer']);
     }
 
     function validDossier(d) {
@@ -55,7 +55,7 @@ service cloud.firestore {
         && requiredText(d.uid, 128) && d.version is int && d.version > 0
         // Les créations et modifications du profil sont déjà contrôlées dans srpge_users.
         // registeredProfile impose l’égalité ; l’administration ne peut pas modifier le profil d’un dossier.
-        && d.profile is map && !d.profile.keys().hasAny(['registrationComplete','identityExpiresAt']) && d.type in ['old', 'new']
+        && d.profile is map && !d.profile.keys().hasAny(['registrationComplete','identityExpiresAt','identityIssuer']) && d.type in ['old', 'new']
         && d.branch in ['', 'SRPGE – Capital social', 'G10 Village', 'G10 BTP',
                         'G10 Transport', 'G10 Automobile', 'G10 Multiservices',
                         'G10 Solutions technologiques', 'G10 Matériel informatique',
@@ -154,6 +154,7 @@ service cloud.firestore {
       return admin() && before.status in ['Transmis', 'À corriger', 'Validé', 'Documents officiels envoyés']
         && after.status != 'Brouillon'
         && (before.status != 'À corriger' || after.status in ['À corriger', 'Annulé'])
+        && (after.confirmation != 'total' || validIdentity(get(/databases/$(database)/documents/srpge_identity/$(after.uid)).data))
         && after.diff(before).affectedKeys().hasOnly(
              ['version', 'status', 'docOK', 'payOK', 'reason', 'confirmation', 'sentAt', 'official']);
     }
@@ -232,6 +233,7 @@ service cloud.firestore {
       allow create, update: if own(uid)
         && validIdentity(request.resource.data)
         && getAfter(/databases/$(database)/documents/srpge_users/$(uid)).data.identityExpiresAt == request.resource.data.expiry
+        && getAfter(/databases/$(database)/documents/srpge_users/$(uid)).data.identityIssuer == 'GA'
         && getAfter(/databases/$(database)/documents/srpge_users/$(uid)).data.registrationComplete == true;
     }
 
@@ -239,7 +241,7 @@ service cloud.firestore {
       allow get: if own(uid) || admin();
       allow list: if admin();
       allow create, update: if own(uid) && validProfile(request.resource.data)
-        && request.resource.data.registrationComplete == true
+        && request.resource.data.registrationComplete == true && request.resource.data.identityIssuer == 'GA'
         && request.resource.data.email == request.auth.token.email
         && validIdentity(getAfter(/databases/$(database)/documents/srpge_identity/$(uid)).data)
         && request.resource.data.identityExpiresAt == getAfter(/databases/$(database)/documents/srpge_identity/$(uid)).data.expiry;
