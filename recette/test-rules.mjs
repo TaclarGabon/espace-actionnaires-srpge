@@ -18,16 +18,16 @@ try {
  const msg=(db,uid,id,v)=>doc(db,'srpge_messages',uid,'items',id+'_'+v);
  const activeQty=r=>r&&!['Brouillon','Annulé'].includes(r.status)?r.qty:0;
  const readFixture=async(id,uid)=>{let result;await env.withSecurityRulesDisabled(async c=>{
-  const db=c.firestore();result={before:(await getDoc(ref(db,id))).data(),old:(await getDoc(quota(db,uid))).data()?.totals||{}};
+  const db=c.firestore();result={before:(await getDoc(ref(db,id))).data(),old:(await getDoc(quota(db,uid))).data()?.total??0};
  });return result;};
  const makeMessage=(after,id,actor)=>({dossierId:id,version:after.version,branch:after.branch,status:after.status,actor,reason:after.reason,docOK:after.docOK,payOK:after.payOK,officialCount:Object.keys(after.official||{}).length,at:serverTimestamp(),readAt:null});
  const makeWrite=async(pointer,after,actor,e)=>{
   const db=pointer.firestore,id=pointer.id,{before,old}=await readFixture(id,after.uid);
   const batch=writeBatch(db);batch.set(pointer,after);
   if(e)batch.set(ev(db,after.version,id),e);
-  if(activeQty(before)!==activeQty(after)||(activeQty(before)>0&&before.branch!==after.branch)){
-   const totals={...old};if(activeQty(before))totals[before.branch]=(totals[before.branch]||0)-activeQty(before);if(activeQty(after))totals[after.branch]=(totals[after.branch]||0)+activeQty(after);
-   batch.set(quota(db,after.uid),{totals,dossierId:id,dossierVersion:after.version});
+  if(activeQty(before)!==activeQty(after)){
+   const total=old-activeQty(before)+activeQty(after);
+   batch.set(quota(db,after.uid),{total,dossierId:id,dossierVersion:after.version});
   }
   if(after.status!=='Brouillon')batch.set(msg(db,after.uid,id,after.version),makeMessage(after,id,actor));
   return batch.commit();
@@ -35,12 +35,12 @@ try {
  const writeOwner=(pointer,after)=>makeWrite(pointer,after,'actionnaire');
  const seedLegacy=async(id,value)=>env.withSecurityRulesDisabled(async c=>{
   const db=c.firestore();await setDoc(ref(db,id),value);
-  const totals={};for(const item of (await getDocs(collection(db,'dossiers'))).docs){const d=item.data();if(d.uid===value.uid&&activeQty(d))totals[d.branch]=(totals[d.branch]||0)+activeQty(d);}
-  await setDoc(quota(db,value.uid),{totals,dossierId:'migration',dossierVersion:0});
+  let total=0;for(const item of (await getDocs(collection(db,'dossiers'))).docs){const d=item.data();if(d.uid===value.uid)total+=activeQty(d);}
+  await setDoc(quota(db,value.uid),{total,dossierId:'migration',dossierVersion:0});
  });
 
  await env.withSecurityRulesDisabled(async c=>{
-  await setDoc(doc(c.firestore(),'srpge_config','quota_v12'),{ready:true});
+  await setDoc(doc(c.firestore(),'srpge_config','quota_global_v12'),{ready:true});
   await setDoc(doc(c.firestore(),'admins','adminA'),{role:'admin',name:'Administrateur A'});
   await setDoc(doc(c.firestore(),'admins','adminB'),{role:'admin'});
  });
@@ -100,7 +100,7 @@ try {
  const old={...draft,version:1,status:'Transmis'};delete old.subscriptionDate;
  await seedLegacy('legacy',old);
  const oldValidated={...old,version:2,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
- await assertSucceeds(write(adm,oldValidated,event(oldValidated,'adminA','a@example.test','Administrateur A','validation','legacy'),'legacy'));
+ await assertFails(write(adm,oldValidated,event(oldValidated,'adminA','a@example.test','Administrateur A','validation','legacy'),'legacy'));
  const correction={...saved,version:3,status:'À corriger',confirmation:'partial',reason:'Fictif'};
  await seedLegacy('correct',correction);
  const resend={...correction,version:4,status:'Transmis',confirmation:null,reason:'',lastSubmittedAt:serverTimestamp()};
@@ -209,28 +209,48 @@ try {
  console.log('OK: présence, identité, dates serveur, isolation et clôture des sessions.');
  console.log('OK: règles dates, profils, isolation, journal atomique, anciens dossiers, retransmission.');
 
- // Plafond cumulé et notifications V1.2, sur des projets distincts.
+ // Test global isolé : ne pas compter les dossiers des scénarios précédents.
+ await env.clearFirestore();
+ await env.withSecurityRulesDisabled(async c=>{
+  const db=c.firestore();
+  await setDoc(doc(db,'srpge_config','quota_global_v12'),{ready:true});
+  await setDoc(doc(db,'srpge_users','owner'),profileComplete);
+  await setDoc(doc(db,'srpge_identity','owner'),validID);
+  await setDoc(doc(db,'srpge_users','other'),{...profileComplete,email:'other@example.test'});
+  await setDoc(doc(db,'srpge_identity','other'),validID);
+ });
  const capSent=(qty,branch)=>({...draft,qty,branch,paid:qty*100000,entered:String(qty*100000),status:'Transmis',submittedAt:serverTimestamp(),lastSubmittedAt:serverTimestamp()});
  await assertSucceeds(writeOwner(ref(a,'quota30'),capSent(30,'G10 Village')));
- await assertFails(writeOwner(ref(a,'quota11'),capSent(11,'G10 Village')));
- await assertSucceeds(writeOwner(ref(a,'quota10'),capSent(10,'G10 Village')));
- await assertSucceeds(writeOwner(ref(a,'quota40other'),capSent(40,'G10 BTP')));
- await assertFails(setDoc(ref(a,'directBypass'),capSent(1,'G10 Village')));
- await assertFails(setDoc(quota(a),{totals:{'G10 Village':0},dossierId:'quota30',dossierVersion:1}));
+ await assertFails(writeOwner(ref(a,'quota11'),capSent(11,'G10 BTP')));
+ await assertSucceeds(writeOwner(ref(a,'quota10'),capSent(10,'G10 BTP')));
+ assert.equal((await getDoc(quota(a))).data().total,40);
+ await assertFails(writeOwner(ref(a,'quota1same'),capSent(1,'G10 BTP')));
+ await assertFails(writeOwner(ref(a,'quota1other'),capSent(1,'G10 Transport')));
+ await assertFails(setDoc(ref(a,'directBypass'),capSent(1,'G10 Automobile')));
+ await assertFails(setDoc(quota(a),{total:0,dossierId:'quota30',dossierVersion:1}));
  await assertFails(getDoc(quota(b)));
  await assertFails(getDoc(msg(b,'owner','quota30',1)));
  await assertSucceeds(getDoc(msg(a,'owner','quota30',1)));
  await assertFails(setDoc(msg(a,'owner','quota30',1),{reason:'Faux message'},{merge:true}));
  await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{readAt:serverTimestamp()},{merge:true}));
  await assertFails(setDoc(msg(a,'owner','quota30',1),{readAt:null},{merge:true}));
- const capBefore=(await getDoc(ref(a,'quota10'))).data();
- await assertSucceeds(writeOwner(ref(a,'quota10'),{...capBefore,version:2,status:'Annulé'}));
- await assertSucceeds(writeOwner(ref(a,'quota10new'),capSent(10,'G10 Village')));
- // Two writes attempting to reserve the same remaining quota with a stale ledger.
- const race1=capSent(30,'G10 Transport'),race2=capSent(30,'G10 Transport');
- const q0=(await getDoc(quota(a))).data().totals;
- const race=(id,d)=>{const batch=writeBatch(a);batch.set(ref(a,id),d);batch.set(quota(a),{totals:{...q0,'G10 Transport':30},dossierId:id,dossierVersion:1});batch.set(msg(a,'owner',id,1),makeMessage(d,id,'actionnaire'));return batch.commit();};
+ // Un autre actionnaire conserve son propre plafond, indépendamment du premier.
+ await assertSucceeds(writeOwner(ref(b,'other40'),{...capSent(40,'G10 Village'),uid:'other',profile:{...profile,email:'other@example.test'}}));
+ assert.equal((await getDoc(quota(b,'other'))).data().total,40);
+ const cancel=async id=>{const before=(await getDoc(ref(a,id))).data();return writeOwner(ref(a,id),{...before,version:before.version+1,status:'Annulé'});};
+ await assertSucceeds(cancel('quota10'));
+ assert.equal((await getDoc(quota(a))).data().total,30);
+ await assertSucceeds(writeOwner(ref(a,'quota10new'),capSent(10,'G10 Automobile')));
+ assert.equal((await getDoc(quota(a))).data().total,40);
+ await assertSucceeds(cancel('quota10new'));
+ await assertSucceeds(cancel('quota30'));
+ assert.equal((await getDoc(quota(a))).data().total,0);
+ // Deux écritures simultanées de 30 sur deux projets différents : une seule autorisée.
+ const race1=capSent(30,'G10 Transport'),race2=capSent(30,'G10 BTP');
+ const q0=(await getDoc(quota(a))).data().total;
+ const race=(id,d)=>{const batch=writeBatch(a);batch.set(ref(a,id),d);batch.set(quota(a),{total:q0+d.qty,dossierId:id,dossierVersion:1});batch.set(msg(a,'owner',id,1),makeMessage(d,id,'actionnaire'));return batch.commit();};
  const results=await Promise.allSettled([race('quotaRace1',race1),race('quotaRace2',race2)]);
  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
- console.log('OK : cumul 30+10, refus 30+11, autre projet, annulation, concurrence et confidentialité du journal.');
+ assert.equal((await getDoc(quota(a))).data().total,30);
+ console.log('OK : plafond global 40, refus inter-projets, annulation, indépendance des actionnaires, concurrence et confidentialité.');
 } finally {await env.cleanup();}
