@@ -169,16 +169,11 @@ export function downloadAttachment(file) {
 const quotaRef=uid=>doc(db,'srpge_quota',uid);
 const messageRef=(uid,id,version)=>doc(db,'srpge_messages',uid,'items',id+'_'+version);
 const contribution=d=>d&&!['Brouillon','Annulé'].includes(d.status)?d.qty:0;
-function quotaChanges(before,after){const a=contribution(before),b=contribution(after);return a!==b||(a>0&&before.branch!==after.branch);}
-function nextQuotaTotals(old,before,after){
- const next={...old};
- if(contribution(before))next[before.branch]=(next[before.branch]||0)-contribution(before);
- if(contribution(after))next[after.branch]=(next[after.branch]||0)+contribution(after);
- for(const project of new Set([before?.branch,after.branch].filter(Boolean))){
-  const n=next[project]||0,previous=old[project]||0;
-  if(!Number.isSafeInteger(n)||n<0)throw Error('Compteur de souscription incohérent. Contactez l’administration.');
-  if(n>40&&n>=previous&&n!==previous)throw Error('Plafond atteint : 40 actions cumulées par projet ('+project+').');
- }
+function quotaChanges(before,after){return contribution(before)!==contribution(after);}
+function nextQuotaTotal(old,before,after){
+ const next=old-contribution(before)+contribution(after);
+ if(!Number.isSafeInteger(old)||old<0||!Number.isSafeInteger(next)||next<0)throw Error('Compteur de souscription incohérent. Contactez l’administration.');
+ if(next>40&&next>=old)throw Error('Plafond atteint : 40 actions SRPGE cumulées par actionnaire, tous projets confondus.');
  return next;
 }
 export const watchShareMessages=(uid,next,error)=>onSnapshot(collection(db,'srpge_messages',uid,'items'),{includeMetadataChanges:true},snap=>{
@@ -229,8 +224,8 @@ export async function saveRecord(uid, record, previous) {
     const before=current.data();
     let quotaUpdate=null;
     if(quotaChanges(before,data)){
-      const pointerQuota=quotaRef(owner),snapshot=await transaction.get(pointerQuota),old=snapshot.data()?.totals||{};
-      quotaUpdate={pointer:pointerQuota,data:{totals:nextQuotaTotals(old,before,data),dossierId:pointer.id,dossierVersion:data.version}};
+      const pointerQuota=quotaRef(owner),snapshot=await transaction.get(pointerQuota),old=snapshot.exists()?snapshot.data().total:0;
+      quotaUpdate={pointer:pointerQuota,data:{total:nextQuotaTotal(old,before,data),dossierId:pointer.id,dossierVersion:data.version}};
     }
     if (!adminPage) {
       // Preserve server timestamps even when the owner edits a returned dossier.
