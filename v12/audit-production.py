@@ -10,7 +10,7 @@ def get(url):
 def pages(url,key,limit=300):
     cursor=None
     while True:
-        params={"pageSize":limit}
+        params={("maxResults" if key=="items" else "pageSize"):limit}
         if cursor:params["pageToken"]=cursor
         data=get(url+"?"+urllib.parse.urlencode(params))
         yield from data.get(key,[])
