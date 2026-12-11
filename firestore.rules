@@ -181,9 +181,15 @@ service cloud.firestore {
 
       allow get, list: if own(uid) || admin();
       allow create: if (own(uid) || admin()) && validShareMessage(uid,messageId,request.resource.data);
-      allow update: if own(uid) && resource.data.readAt == null
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
-        && request.resource.data.readAt == request.time;
+      // Read receipts and mailbox organization never modify the administrative message.
+      allow update: if own(uid) && (
+        (resource.data.readAt == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+          && request.resource.data.readAt == request.time)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mailbox'])
+          && request.resource.data.mailbox in ['inbox','archive','trash']
+          && (resource.data.actor == 'actionnaire' || resource.data.readAt != null))
+      );
     }
 
     match /dossiers/{id} {
