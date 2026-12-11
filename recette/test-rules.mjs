@@ -253,6 +253,19 @@ try {
  await assertFails(setDoc(msg(a,'owner','quota30',1),{reason:'Faux message'},{merge:true}));
  await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{readAt:serverTimestamp()},{merge:true}));
  await assertFails(setDoc(msg(a,'owner','quota30',1),{readAt:null},{merge:true}));
+ // Personal mailbox: archive, trash and restore without altering audit data.
+ await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{mailbox:'archive'},{merge:true}));
+ await assertFails(setDoc(msg(b,'owner','quota30',1),{mailbox:'trash'},{merge:true}));
+ await assertFails(setDoc(msg(a,'owner','quota30',1),{mailbox:'invalid'},{merge:true}));
+ await assertFails(setDoc(msg(a,'owner','quota30',1),{mailbox:'trash',reason:'Faux message'},{merge:true}));
+ await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{mailbox:'trash'},{merge:true}));
+ await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{mailbox:'inbox'},{merge:true}));
+ await env.withSecurityRulesDisabled(async c=>{
+  await setDoc(msg(c.firestore(),'owner','mailbox-admin-test',1),{actor:'administration',readAt:null,reason:'Message test'});
+ });
+ await assertFails(setDoc(msg(a,'owner','mailbox-admin-test',1),{mailbox:'archive'},{merge:true}));
+ await assertSucceeds(setDoc(msg(a,'owner','mailbox-admin-test',1),{readAt:serverTimestamp()},{merge:true}));
+ await assertSucceeds(setDoc(msg(a,'owner','mailbox-admin-test',1),{mailbox:'archive'},{merge:true}));
  // Un autre actionnaire conserve son propre plafond, indépendamment du premier.
  await assertSucceeds(writeOwner(ref(b,'other40'),{...capSent(40,'G10 Village'),uid:'other',profile:{...profile,email:'other@example.test'}}));
  assert.equal((await getDoc(quota(b,'other'))).data().total,40);
