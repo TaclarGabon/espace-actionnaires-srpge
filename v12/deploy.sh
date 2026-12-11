@@ -30,6 +30,16 @@ config["firestore"]={"rules":"firestore.rules"}
 json.dump(config,open(dest,"w"))
 PY
 cp firestore.rules "$WORK/firestore.rules"
+if [[ "${1:-}" == --messagerie ]]; then
+ [[ "$PROJECT" == srpge-production ]] || { echo 'Mode Production uniquement.'; exit 1; }
+ echo 'Publication de la messagerie seulement : règles Firestore et Hosting, sans migration ni fonctions SMTP.'
+ read -r -p "Confirmer la publication Production (saisies suspendues) : PUBLIER-MESSAGERIE ? " OK
+ [[ "$OK" == PUBLIER-MESSAGERIE ]] || exit 1
+ (cd "$WORK"; "${CLI[@]}" deploy --only firestore:rules --project "$PROJECT" --non-interactive)
+ (cd "$WORK"; "${CLI[@]}" deploy --only hosting --project "$PROJECT" --non-interactive)
+ echo 'MESSAGERIE PRODUCTION DEPLOYEE (interface uniquement)'
+ exit 0
+fi
 python3 v12/migrate-quota.py "$PROJECT"
 # Arrêt avant publication si la migration a déjà été activée.
 python3 - "$PROJECT" <<'PY'
