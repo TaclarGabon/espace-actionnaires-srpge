@@ -151,6 +151,15 @@ function nextBox(r,admin=false){
  const title=el('strong',step.color==='green'?'✓ Dossier finalisé et à jour':'Prochaine action');title.style.color=journeyColors[step.color];n.append(title,el('p','Actionnaire : '+step.owner));if(admin)n.append(el('p','Administration : '+step.admin));return n;
 }
 function personAccent(node,profile,rows){const p=personState(profile,rows);node.style.borderLeft='5px solid '+journeyColors[p.color];return p;}
+function quotaWarning(rows){
+ const qty=subscriptionSummary(rows).qty;
+ return qty>40?'Hors plafond historique : '+qty+' actions (+ '+(qty-40)+') — à vérifier':'';
+}
+function quotaWarningNode(rows){
+ const msg=quotaWarning(rows);const n=el('small',msg);n.hidden=!msg;
+ n.style.cssText='display:'+ (msg?'block':'none')+';color:#a12727;font-weight:650;margin-top:5px;';
+ return n;
+}
 function personStatusLabel(p){const n=el('strong',p.label);n.style.color=journeyColors[p.color];n.style.fontSize='0.88em';return n;}
 function normalizeSearch(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
 
@@ -220,7 +229,9 @@ function updateSubGuide(){
  const type=$('type').value,date=$('subscriptionDate'),target=!type?$('type'):!$('branch').value?$('branch'):!validDate(date.value)?date:!Number.isSafeInteger(Number($('qty').value))||Number($('qty').value)<=0||Number($('qty').value)>shareAvailable()?$('qty'):!$('paymode').value?$('paymode'):!paymentChoiceValid({entered:$('paid').value,paid:amount(),qty:Number($('qty').value),paymode:$('paymode').value})?$('paid'):type==='new'&&!files('payment').length?$('payment'):editing?.status==='À corriger'&&!files(type==='old'?'proof':'manualproof').length?$(type==='old'?'proof':'manualproof'):$('subform').querySelector('button:not([type])');
  if(!target)return;
  const msg=target===date?'Indiquez la date initiale de votre souscription.':target.id==='type'?'Choisissez le type de souscription.':target.id==='branch'?'Choisissez le projet concerné.':target.id==='qty'?'Plafond global : '+shareAvailable()+' action(s) encore disponible(s), tous projets confondus.':target.id==='paymode'?'Choisissez votre situation de paiement.':target.id==='paid'?'Renseignez le montant déclaré payé.':target.id==='payment'?'Joignez le justificatif de paiement.':target.id==='proof'||target.id==='manualproof'?'Joignez le bulletin signé demandé.':'Vérifiez votre dossier, puis transmettez-le.';
- const hint=actionHint(msg);hint.id='sub-guide';const quotaError=target.id==='qty'?shareQuantityError($('qty').value,shareAvailable(),$('qty').validity.badInput):'';if(quotaError){hint.textContent='⚠ '+quotaError;hint.style.borderLeftColor='#a12727';hint.style.background='#fff2f2';hint.style.color='#a12727';}(target.closest('label')||target).before(hint);
+ // The live field hint already announces a quota error; avoid a duplicate.
+ if(shareQuantityError($('qty').value,shareAvailable(),$('qty').validity.badInput))return;
+ const hint=actionHint(msg);hint.id='sub-guide';(target.closest('label')||target).before(hint);
 }
 function sharePill(r){if(r.status==='Annulé')return ['Annulé','red'];if(r.status==='Brouillon')return ['Brouillon','gray'];if(r.sentAt)return missingItems(r).length?['À régulariser','orange']:!dossierPaid(r)?['Finalisée — solde restant','orange']:['Finalisée','green'];if(r.status==='À corriger'||r.confirmation==='partial')return ['À compléter','orange'];if(r.confirmation==='total')return missingItems(r).length?['À régulariser','orange']:['Attente document officiel','blue'];return ['En cours','blue'];}
 function canEditOwn(r){return !!r&& (r.status==='Brouillon'||r.status==='À corriger'||(r.status==='Transmis'&&!r.docOK&&!r.payOK&&r.confirmation===null&&!r.sentAt));}
@@ -273,6 +284,7 @@ function setLogin() {
 
 let stopEmailVerification=()=>{};
 function clearSession() {
+ closeRegisterPreview();
  stopShareMessages?.();stopShareMessages=undefined;shareMessages=[];shareMessageError=false;
  identityTask++;identityPreparing=false;identityPrepared=null;preparingAttachments.clear();if(!ADMIN)$('identity-file').disabled=false;
  if(!ADMIN){document.querySelector('[data-alert-link]')?.remove();$('nav').querySelector('[data-alert-count]')?.remove();$('nav').querySelector('button[data-page="account"]')?.setAttribute('aria-label','Profil');}
@@ -734,12 +746,12 @@ function adminControls(groups){
  const draw=()=>{list.replaceChildren();let n=0;const query=normalizeSearch(peopleSearch);
  for(const entry of sorted){if(peopleFilter&&entry.uid!==peopleFilter)continue;if(query&&!normalizeSearch(entry.profile.fullname+' '+entry.profile.lastname+' '+entry.profile.firstname).includes(query))continue;n++;
  const c=ui('div','admincard'),name=entry.profile.fullname,t=subscriptionSummary(entry.rows),body=ui('div','stretch'),p=personAccent(c,entry.profile,entry.rows);
- body.append(el('b',name),personStatusLabel(p),ui('p','muted',t.count+' souscription(s) active(s) · '+t.qty+' action(s)'));
+ body.append(el('b',name),personStatusLabel(p),quotaWarningNode(entry.rows),ui('p','muted',t.count+' souscription(s) active(s) · '+t.qty+' action(s)'));
  const button=ui('button','button secondary','Voir les dossiers ›');button.onclick=()=>{adminFilter=entry.uid;adminTab='all';consoleGo('dossiers');};c.append(ui('div','avatar',name.split(' ').slice(0,2).map(x=>x[0]||'').join('').toUpperCase()),body,button);list.append(c);}
  count.textContent=n+' profil(s) affiché(s) sur '+groups.size;if(!n)list.append(ui('p','muted','Aucun résultat.'));};
  select.onchange=()=>{peopleFilter=select.value;peopleSearch='';search.value='';draw();};search.oninput=()=>{peopleSearch=search.value;peopleFilter='';select.value='';draw();};draw();panel.append(list);root.append(panel);return;}
  if(consolePage==='admins'){renderActivityPage(root,groups);return;}
- if(consolePage==='excel'){root.append(consoleTitle('Export Excel','Aperçu des trois feuilles du registre SRPGE.'));const panel=ui('section','panel'),head=ui('div','panelhead'),download=ui('button','button','Exporter le registre Excel');download.onclick=()=>void exportRegister();head.append(el('h2','Registre des souscriptions'),download);panel.append(head);const tabs=ui('div','sheetbuttons');for(const [id,label] of [['people','Actionnaires'],['subs','Souscriptions'],['sum','Synthèse']]){const b=ui('button',consoleSheet===id?'active':'',label);b.onclick=()=>{consoleSheet=id;render();};tabs.append(b);}panel.append(tabs);let headers,rows;const active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));if(consoleSheet==='people'){headers=['Actionnaire','Dossiers actifs','Actions','Souscrit','Confirmé'];rows=[...groups.values()].sort(comparePeople).map(g=>{const t=subscriptionSummary(g.rows);return [g.profile.fullname,t.count,t.qty,money(t.qty*100000),money(t.confirmed)];});}else if(consoleSheet==='subs'){headers=['Actionnaire','Projet','Date de souscription','Actions','Statut','Déclaré payé','Confirmé'];rows=active.slice().sort((a,b)=>comparePeople(a,b)).map(r=>[r.profile.fullname,r.branch,displayDate(r.subscriptionDate),r.qty,status(r),money(r.paid),money(r.payOK?r.paid:0)]);}else{headers=['Projet','Actions','Montant souscrit','Confirmé'];rows=[...new Set(active.map(r=>r.branch))].map(name=>{const t=subscriptionSummary(active.filter(r=>r.branch===name));return [name,t.qty,money(t.qty*100000),money(t.confirmed)];});}panel.append(consoleTable(headers,rows),ui('p','note','L’export réel contient toutes les colonnes du registre, dont les dates et les administrateurs responsables.'));root.append(panel);return;}
+ if(consolePage==='excel'){root.append(consoleTitle('Export Excel','Aperçu des trois feuilles du registre SRPGE.'));const panel=ui('section','panel'),head=ui('div','panelhead'),preview=ui('button','button','Prévisualiser / imprimer le registre');preview.onclick=()=>void exportRegister();head.append(el('h2','Registre des souscriptions'),preview);panel.append(head);const tabs=ui('div','sheetbuttons');for(const [id,label] of [['people','Actionnaires'],['subs','Souscriptions'],['sum','Synthèse']]){const b=ui('button',consoleSheet===id?'active':'',label);b.onclick=()=>{consoleSheet=id;render();};tabs.append(b);}panel.append(tabs);let headers,rows;const active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));if(consoleSheet==='people'){headers=['Actionnaire','Dossiers actifs','Actions','Souscrit','Paiement confirmé par l’administration','Situation','Contrôle du plafond'];rows=[...groups.values()].sort(comparePeople).map(g=>{const t=subscriptionSummary(g.rows);return [g.profile.fullname,t.count,t.qty,money(t.qty*100000),money(t.confirmed),t.count?registrationSituation(g.profile,g.rows):'Inscrit sans souscription active · '+registrationSituation(g.profile,g.rows),quotaWarning(g.rows)];});}else if(consoleSheet==='subs'){headers=['Actionnaire','Projet','Date de souscription','Actions','Statut','Déclaré payé','Paiement confirmé par l’administration'];rows=active.slice().sort((a,b)=>comparePeople(a,b)).map(r=>[r.profile.fullname,r.branch,displayDate(r.subscriptionDate),r.qty,status(r),money(r.paid),money(r.payOK?r.paid:0)]);}else{headers=['Projet','Actions','Montant souscrit','Paiement confirmé par l’administration'];rows=[...new Set(active.map(r=>r.branch))].map(name=>{const t=subscriptionSummary(active.filter(r=>r.branch===name));return [name,t.qty,money(t.qty*100000),money(t.confirmed)];});}panel.append(consoleTable(headers,rows),ui('p','note','Ouvrez la prévisualisation complète pour consulter les trois feuilles, imprimer la feuille choisie ou télécharger le fichier Excel.'));root.append(panel);return;}
  root.append(consoleTitle('Gestion des dossiers','Suivi des souscriptions par état de traitement.'));
  const cards=ui('div','cards');const selectedKey=adminTab==='finalize'?'final':adminTab==='cancelled'?'cancel':adminTab;
  for(const st of consoleStages){const button=ui('button','stage'+(selectedKey===st.id?' selected':''));button.style.setProperty('--c',st.c);button.style.setProperty('--tint',st.t);button.setAttribute('aria-pressed',String(selectedKey===st.id));const label=ui('span','stlabel');label.append(consoleIconNode(st.icon),document.createTextNode(st.label));button.append(label,ui('span','num',String(scope.filter(r=>st.id==='all'||consoleStageKey(r)===st.id).length)),ui('span','unit','Dossiers'));button.onclick=()=>{adminTab=st.id==='final'?'finalize':st.id==='cancel'?'cancelled':st.id;expandedGroups.clear();expandedSubs.clear();expandedArchives.clear();$('reviews').replaceChildren();render();};cards.append(button);}root.append(cards);
@@ -890,7 +902,7 @@ function render(){
  const visible=rowsForTab(rows,adminTab);if(!visible.length)continue;
  if(!Object.values(pr).join(' ').toLowerCase().includes($('search').value.toLowerCase()))continue;
  const rs=adminTab==='registered'?[]:visible.filter(r=>r.status!=='Annulé'),cancelled=adminTab==='registered'?[]:visible.filter(r=>r.status==='Annulé');
- const group=accordion('');const top=group.querySelector('summary'),sm=ui('div','summary-main'),se=ui('div','summary-end'),vt=subscriptionSummary(visible);const person=personAccent(group,pr,rows);const current=rows.filter(r=>!['Brouillon','Annulé'].includes(r.status));sm.append(el('b',pr.fullname),personStatusLabel(person),el('small',visible.length+' dossier(s) affiché(s) · '+current.filter(dossierFinal).length+'/'+current.length+' souscription(s) active(s) finalisée(s)'));se.append(document.createTextNode(vt.qty+' action(s) actives'),el('br',''),ui('span','smalltext',money(vt.qty*100000)));top.append(sm,se);group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey);syncConsultations();}};
+ const group=accordion('');const top=group.querySelector('summary'),sm=ui('div','summary-main'),se=ui('div','summary-end'),vt=subscriptionSummary(visible);const person=personAccent(group,pr,rows);const current=rows.filter(r=>!['Brouillon','Annulé'].includes(r.status));sm.append(el('b',pr.fullname),personStatusLabel(person),el('small',visible.length+' dossier(s) affiché(s) · '+current.filter(dossierFinal).length+'/'+current.length+' souscription(s) active(s) finalisée(s)'));se.append(document.createTextNode(vt.qty+' action(s) actives'),el('br',''),ui('span','smalltext',money(vt.qty*100000)));sm.append(quotaWarningNode(rows));top.append(sm,se);group._groupKey=groupKey;group.open=expandedGroups.has(groupKey);group.ontoggle=()=>{if(group.isConnected){if(group.open)expandedGroups.add(groupKey);else expandedGroups.delete(groupKey);syncConsultations();}};
  for(const k of ['birth','address','city','country','phone','email'])group.append(el('p',({birth:'Naissance',address:'Adresse',city:'Ville',country:'Pays',phone:'Téléphone',email:'E-mail'})[k]+' : '+pr[k]));
  group.append(identityViewer(groupKey));
  const totals=subscriptionSummary(visible),info=ui('div','totals');for(const [label,val] of [['Souscriptions actives affichées',totals.count],['Montant souscrit',money(totals.qty*100000)],['Paiements confirmés',money(totals.confirmed)]]){const x=el('div','');x.append(el('span',label),el('b',String(val)));info.append(x);}
@@ -957,22 +969,71 @@ function makeXlsx(sheets){
  for(let [name,content] of Object.entries(parts)){let n=enc.encode(name),b=enc.encode(content),c=crc(b),l=header(30,[[0,0x04034b50,1],[4,20],[6,0x800],[12,0x21],[14,c,1],[18,b.length,1],[22,b.length,1],[26,n.length]]),d=header(46,[[0,0x02014b50,1],[4,20],[6,20],[8,0x800],[14,0x21],[16,c,1],[20,b.length,1],[24,b.length,1],[28,n.length],[42,offset,1]]);local.push(l,n,b);central.push(d,n);offset+=l.length+n.length+b.length;cdSize+=d.length+n.length}let count=Object.keys(parts).length,tail=header(22,[[0,0x06054b50,1],[8,count],[10,count],[12,cdSize,1],[16,offset,1]]);return new Blob([...local,...central,tail],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
 function comparePeople(a,b){return a.profile.firstname.localeCompare(b.profile.firstname,'fr',{sensitivity:'base'})||a.profile.lastname.localeCompare(b.profile.lastname,'fr',{sensitivity:'base'})||String(a.uid??'').localeCompare(String(b.uid??''));}
+function closeRegisterPreview(){
+ const dlg=document.getElementById('register-preview');
+ if(dlg){if(dlg.open)dlg.close();dlg.remove();}
+}
+function openRegisterPreview(sheets,uid,generation){
+ if(!ADMIN||activeUid!==uid||session!==generation)return;
+ closeRegisterPreview();
+ if(!document.getElementById('register-preview-style')){
+  const css=document.createElement('style');css.id='register-preview-style';
+  css.textContent=`
+#register-preview{width:min(96vw,1500px);max-width:96vw;max-height:92vh;padding:20px;border:1px solid #dce5ef;border-radius:12px;color:#172a40;background:white}
+#register-preview::backdrop{background:rgba(15,35,55,.62)}
+#register-preview .preview-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+#register-preview .preview-controls button{padding:9px 13px;border:1px solid #c9d6e5;border-radius:6px;color:#17365b;background:#eef4fa;font:inherit;cursor:pointer}
+#register-preview .preview-controls button[aria-pressed=true],#register-preview .preview-download{background:#245aa5!important;color:white!important}
+#register-preview .tablewrap{overflow:auto;max-height:58vh}
+#register-preview table{border-collapse:collapse;width:100%;font-size:12px}
+#register-preview th,#register-preview td{padding:7px 9px;border:1px solid #dce5ef;text-align:left;overflow-wrap:anywhere;white-space:normal}
+#register-preview th{background:#17365b;color:white;position:sticky;top:0}
+#register-preview tbody tr:nth-child(even){background:#edf3f9}
+@media print{
+ @page{size:A3 landscape;margin:10mm}
+ html,body{height:auto!important;overflow:visible!important;background:#fff!important}
+ body:has(> #register-preview[open]) > :not(#register-preview){display:none!important}
+ #register-preview[open]{position:static!important;inset:auto!important;margin:0!important;padding:0!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;border:0!important;box-shadow:none!important}
+ #register-preview::backdrop{display:none!important}
+ #register-preview .preview-controls,#register-preview .preview-note{display:none!important}
+ #register-preview .tablewrap{max-height:none!important;overflow:visible!important}
+ #register-preview table{width:100%!important;table-layout:fixed;font-size:8pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ #register-preview th,#register-preview td{position:static!important;padding:3px!important;white-space:normal!important;overflow-wrap:anywhere!important}
+ #register-preview thead{display:table-header-group}
+ #register-preview tr{break-inside:avoid}
+}
+`;document.head.append(css);
+ }
+ const dlg=document.createElement('dialog');dlg.id='register-preview';dlg.setAttribute('aria-labelledby','register-preview-title');
+ const title=el('h2','SRPGE — Prévisualisation du registre');title.id='register-preview-title';
+ const time=el('p','Registre arrêté au '+new Date().toLocaleString('fr-FR',{timeZone:'Africa/Libreville'})+' (heure du Gabon) · '+(location.hostname.includes('srpge-production')?'Production':'Recette — données fictives')+' · Confidentiel');
+ const controls=ui('div','preview-controls'),tabs=ui('div','preview-controls'),sheetTitle=el('h3',''),content=ui('div','preview-sheet'),note=ui('p','preview-note','Impression de la feuille affichée (paysage conseillé). Le fichier Excel contient les trois feuilles de cet aperçu. Aucun téléchargement automatique.');
+ let selected=consoleSheet==='subs'?1:consoleSheet==='sum'?2:0;
+ const permitted=()=>ADMIN&&activeUid===uid&&session===generation&&dlg.isConnected;
+ const draw=()=>{if(!permitted())return;const [name,headers,rows]=sheets[selected];sheetTitle.textContent=name+' — '+rows.length+' ligne(s)';content.replaceChildren(consoleTable(headers,rows.map(r=>r.map(v=>typeof v==='number'?v.toLocaleString('fr-FR'):v))));[...tabs.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===selected)));};
+ sheets.forEach(([name],i)=>{const b=el('button',name);b.type='button';b.onclick=()=>{selected=i;draw();};tabs.append(b);});
+ const print=el('button','Imprimer la feuille / PDF');print.type='button';print.onclick=()=>{if(permitted())window.print();};
+ const download=el('button','Télécharger Excel (.xlsx)');download.type='button';download.className='preview-download';download.onclick=()=>{if(!permitted())return;const blob=makeXlsx(sheets);const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download='SRPGE-registre.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);};
+ const close=el('button','Fermer');close.type='button';close.onclick=()=>dlg.close();controls.append(print,download,close);
+ dlg.append(title,time,tabs,controls,sheetTitle,note,content);
+ dlg.addEventListener('close',()=>dlg.remove());document.body.append(dlg);draw();dlg.showModal();
+}
 async function exportRegister(){
  if(!ADMIN||!activeUid)return;
- const uid=activeUid;
+ const uid=activeUid, generation=session;
  try{
   const [profiles,raw,events]=await Promise.all([loadProfiles(),loadRecords(uid),loadAdminEvents()]);
-  if(activeUid!==uid)return;
+  if(activeUid!==uid||session!==generation)return;
   const rows=raw.map(decodeRecord).filter(r=>!['Brouillon','Annulé'].includes(r.status));
   const peopleByUid=new Map(rows.map(r=>[r.uid,r.profile]));
   for(const p of profiles)peopleByUid.set(p.id,p);
   rows.sort((a,b)=>comparePeople({uid:a.uid,profile:peopleByUid.get(a.uid)},{uid:b.uid,profile:peopleByUid.get(b.uid)})||a.branch.localeCompare(b.branch,'fr')||a.id.localeCompare(b.id));
   const people=[...peopleByUid].map(([uid,profile])=>({uid,profile})).sort(comparePeople);
-  const personRows=people.map(({uid,profile:p})=>{const t=subscriptionSummary(rows.filter(r=>r.uid===uid));return [p.lastname,p.firstname,p.address,p.city,p.country,p.phone,p.email,t.count,t.qty,t.qty*100000,t.declared,t.confirmed,registrationSituation(p,rows.filter(r=>r.uid===uid))];});
+  const personRows=people.map(({uid,profile:p})=>{const t=subscriptionSummary(rows.filter(r=>r.uid===uid));return [p.lastname,p.firstname,p.address,p.city,p.country,p.phone,p.email,t.count,t.qty,t.qty*100000,t.declared,t.confirmed,t.count?registrationSituation(p,rows.filter(r=>r.uid===uid)):'Inscrit sans souscription active · '+registrationSituation(p,rows.filter(r=>r.uid===uid)),quotaWarning(rows.filter(r=>r.uid===uid))];});
   const subRows=rows.map(r=>{const a=auditSummary(events,r.id);return [r.profile.fullname,r.profile.email,r.branch,displayDate(r.subscriptionDate),displayTimestamp(r.submittedAt),displayTimestamp(r.lastSubmittedAt),r.qty,r.qty*100000,r.paid,r.payOK?r.paid:0,status(r),r.reason||'',r.confirmation||'',r.docOK?'Oui':'Non',r.payOK?'Oui':'Non',r.sentAt?new Date(r.sentAt).toLocaleString('fr-FR'):'',r.confirmation==='total'?(a.validation?.actorName||'Non enregistré'):'',r.sentAt?(a.envoi?.actorName||'Non enregistré'):''];});
   const summary=[...new Set(rows.map(r=>r.branch))].sort((a,b)=>a.localeCompare(b,'fr')).map(b=>{const t=subscriptionSummary(rows.filter(r=>r.branch===b));return [b,t.qty,t.qty*100000,t.declared,t.confirmed];});const totals=subscriptionSummary(rows);summary.push(['TOTAL',totals.qty,totals.qty*100000,totals.declared,totals.confirmed]);
-  const blob=makeXlsx([['Actionnaires',['Nom','Prénom','Adresse','Ville','Pays','Téléphone','Email','Souscriptions actives','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Confirmé (FCFA)','Situation'],personRows],['Souscriptions',['Actionnaire','Email','Projet','Date de souscription','Première transmission (heure Gabon)','Dernière transmission (heure Gabon)','Actions','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Confirmé (FCFA)','Statut','Motif','Confirmation du dossier','Documents conformes','Paiement vérifié','Documents officiels envoyés le','Validé par','Dernier envoi par'],subRows],['Synthèse',['Projet','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Montant confirmé (FCFA)'],summary]]);
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='SRPGE-registre.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  const sheets=[['Actionnaires',['Nom','Prénom','Adresse','Ville','Pays','Téléphone','Email','Souscriptions actives','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Paiement confirmé par l’administration (FCFA)','Situation','Contrôle du plafond'],personRows],['Souscriptions',['Actionnaire','Email','Projet','Date de souscription','Première transmission (heure Gabon)','Dernière transmission (heure Gabon)','Actions','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Paiement confirmé par l’administration (FCFA)','Statut','Motif','Confirmation du dossier','Documents conformes','Paiement vérifié','Documents officiels envoyés le','Validé par','Dernier envoi par'],subRows],['Synthèse',['Projet','Actions déclarées','Montant souscrit (FCFA)','Déclaré payé (FCFA)','Paiement confirmé par l’administration (FCFA)'],summary]];
+  openRegisterPreview(sheets,uid,generation);
  }catch(error){alert('Export impossible : '+error.message);}
 }
 
