@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 BRANCH="$(git -C "$ROOT" branch --show-current)"
-case "$BRANCH" in v1.2-production) SUITE=production;; v1.2-recette) SUITE=recette;; *) echo 'Branche non V1.2'; exit 1;; esac
+case "$BRANCH" in v1.2-production) SUITE=production;; v1.2-recette|v1.2-recette-messagerie) SUITE=recette;; *) echo 'Branche non V1.2'; exit 1;; esac
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
 bash "$ROOT/v12/build-hosting.sh" "$WORK/public"
