@@ -30,6 +30,22 @@ config["firestore"]={"rules":"firestore.rules"}
 json.dump(config,open(dest,"w"))
 PY
 cp firestore.rules "$WORK/firestore.rules"
+# Correctif d'interface après migration : aucune publication de règles, aucune migration.
+if [[ "${1:-}" == --hosting-only ]]; then
+ [[ "$CHANNEL" == recette ]] || { echo 'Ce mode est réservé à la Recette.'; exit 1; }
+ python3 - "$PROJECT" <<'PY'
+import sys,json,urllib.request,subprocess
+token=subprocess.check_output(["gcloud","auth","print-access-token"],text=True).strip()
+url="https://firestore.googleapis.com/v1/projects/"+sys.argv[1]+"/databases/(default)/documents/srpge_config/quota_global_v12"
+with urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+token}),timeout=30) as r:
+    marker=json.load(r)
+if not marker.get("fields",{}).get("ready",{}).get("booleanValue",False):
+    sys.exit("Migration non confirmée : arrêt sans publication.")
+PY
+ echo "Correctif Hosting Recette uniquement ; aucune modification des règles ou données."
+ (cd "$WORK"; "${CLI[@]}" hosting:channel:deploy recette --project "$PROJECT" --expires 30d --non-interactive)
+ exit 0
+fi
 python3 v12/migrate-quota.py "$PROJECT"
 # Arrêt avant publication si la migration a déjà été activée.
 python3 - "$PROJECT" <<'PY'
