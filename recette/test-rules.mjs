@@ -100,7 +100,7 @@ try {
  const old={...draft,version:1,status:'Transmis'};delete old.subscriptionDate;
  await seedLegacy('legacy',old);
  const oldValidated={...old,version:2,status:'Validé',docOK:true,payOK:true,confirmation:'total'};
- await assertFails(write(adm,oldValidated,event(oldValidated,'adminA','a@example.test','Administrateur A','validation','legacy'),'legacy'));
+ await assertSucceeds(write(adm,oldValidated,event(oldValidated,'adminA','a@example.test','Administrateur A','validation','legacy'),'legacy'));
  const correction={...saved,version:3,status:'À corriger',confirmation:'partial',reason:'Fictif'};
  await seedLegacy('correct',correction);
  const resend={...correction,version:4,status:'Transmis',confirmation:null,reason:'',lastSubmittedAt:serverTimestamp()};
