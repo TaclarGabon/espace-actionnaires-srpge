@@ -44,6 +44,7 @@ const identityRef = uid => doc(db, 'srpge_identity', uid);
 export const loadIdentity = async uid => (await getDocFromServer(identityRef(uid))).data() || null;
 export async function saveProfileData(uid, profile, identity) {
  if(auth.currentUser?.uid!==uid||adminPage)throw Error('Session non autorisée.');
+ if(identity.issuer!=='GA')throw Error('Une pièce d’identité gabonaise est obligatoire.');
  const expiry=Timestamp.fromDate(new Date(identity.expiry+'T00:00:00Z'));
  let fileId=identity.fileId;
  if(identity.file instanceof File){
@@ -52,8 +53,8 @@ export async function saveProfileData(uid, profile, identity) {
   await uploadBytes(ref(storage,'identity-copies/'+uid+'/'+fileId),file,{contentType:file.type});
  }
  if(auth.currentUser?.uid!==uid)throw Error('Session modifiée.');
- const data={type:identity.type,number:identity.number,expiry,fileId};
- const batch=writeBatch(db);batch.set(users(uid),{...profile,registrationComplete:true,identityExpiresAt:expiry});
+ const data={type:identity.type,number:identity.number,expiry,fileId,issuer:'GA'};
+ const batch=writeBatch(db);batch.set(users(uid),{...profile,registrationComplete:true,identityExpiresAt:expiry,identityIssuer:'GA'});
  batch.set(identityRef(uid),data);
  await batch.commit();
  return data;
