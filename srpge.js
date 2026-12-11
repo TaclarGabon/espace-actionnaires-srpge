@@ -1,7 +1,7 @@
 import {
- auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged,
+ auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut, onAuthStateChanged,
  watchActivity, openActivity, touchActivity, watchAdmin, loadProfile, loadIdentity, saveProfileData, deleteDraft, watchRecords, loadRecords, decodeRecord, saveRecord,
- downloadAttachment, prepareAttachment, FILE_ACCEPT, watchShareMessages, markShareMessageRead, loadShareMessages, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
+ downloadAttachment, prepareAttachment, FILE_ACCEPT, watchShareMessages, markShareMessageRead, setShareMessageMailbox, loadShareMessages, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
 } from './firebase-service.js';
 
 
@@ -157,13 +157,37 @@ function personStatusLabel(p){const n=el('strong',p.label);n.style.color=journey
 function normalizeSearch(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
 
 
-let shareMessages=[],stopShareMessages,shareMessageError=false;
+let shareMessages=[],stopShareMessages,shareMessageError=false,shareMailbox='inbox',verificationBusy=false,verificationNotice='';
+function renderEmailVerification(root,uid){
+ root.querySelector('[data-email-verification]')?.remove();
+ const u=auth.currentUser;
+ if(!u||u.uid!==uid)return;
+ const panel=el('section','');panel.dataset.emailVerification='1';panel.className='demo-note';panel.style.marginTop='16px';
+ panel.append(el('h3','Vérification de l’adresse e-mail'));
+ const status=el('strong',u.emailVerified?'✓ Adresse e-mail vérifiée':'Adresse e-mail non vérifiée');status.style.color=u.emailVerified?'#176b44':'#9a4d08';panel.append(status);
+ if(!u.emailVerified){
+  panel.append(el('p','Vérifiez votre adresse pour recevoir les notifications administratives par e-mail. Cliquez sur le lien reçu, puis terminez la validation dans la page Firebase.'));
+  const act=async send=>{
+   if(verificationBusy||auth.currentUser?.uid!==uid)return;
+   verificationBusy=true;verificationNotice='';renderShareAlerts(records);
+   try{
+    if(send){await sendEmailVerification(u);if(activeUid===uid)verificationNotice='Lien envoyé. Consultez aussi les courriers indésirables.';}
+    else{await u.reload();await u.getIdToken(true);if(activeUid===uid)verificationNotice=u.emailVerified?'Votre adresse est maintenant vérifiée.':'La validation n’est pas encore enregistrée. Terminez-la depuis le lien reçu.';}
+   }catch(e){if(activeUid===uid)verificationNotice=e.code==='auth/too-many-requests'?'Trop de demandes. Réessayez plus tard.':'Action impossible. Réessayez ultérieurement.';}
+   finally{if(activeUid===uid){verificationBusy=false;renderShareAlerts(records);}}
+  };
+  const send=btn('Renvoyer le lien de vérification',()=>void act(true)),refresh=btn('J’ai vérifié mon adresse',()=>void act(false));send.disabled=refresh.disabled=verificationBusy;panel.append(send,refresh);
+ }
+ if(verificationNotice){const note=el('p',verificationNotice);note.setAttribute('role','status');panel.append(note);}
+ root.append(panel);
+}
 function renderShareAlerts(rows){
  if(ADMIN)return;
  const uid=activeUid;
  const alerts=uid?shareMessages.filter(m=>m.actor==='administration').sort((a,b)=>(b.at?.toMillis?.()||0)-(a.at?.toMillis?.()||0)||b.version-a.version):[];
  const history=uid?shareMessages.slice().sort((a,b)=>(b.at?.toMillis?.()||0)-(a.at?.toMillis?.()||0)||b.version-a.version):[];
- const unread=alerts.filter(n=>!n.readAt).length;
+ const boxOf=n=>['archive','trash'].includes(n.mailbox)?n.mailbox:'inbox';
+ const unread=alerts.filter(n=>!n.readAt&&boxOf(n)==='inbox').length;
  const nav=$('nav').querySelector('button[data-page="account"]');
  if(nav){nav.querySelector('[data-alert-count]')?.remove();if(unread){const count=el('span',String(unread));count.dataset.alertCount='1';count.style.cssText='background:#b54708;color:white;border-radius:20px;padding:2px 8px;font-size:12px;margin-left:auto';nav.append(count);}nav.setAttribute('aria-label','Profil'+(unread?' — '+unread+' notification(s) non lue(s)':''));}
  const jump=async n=>{
@@ -173,7 +197,43 @@ function renderShareAlerts(rows){
   else{show('list');const item=[...$('items').querySelectorAll('details')].find(x=>x._ownRecord===n.dossierId);if(item){if(item.parentElement?.tagName==='DETAILS')item.parentElement.open=true;item.open=true;item.scrollIntoView({block:'start'});}}
   if(n.actor==='administration'&&!n.readAt){try{await markShareMessageRead(uid,n.id);}catch(e){if(activeUid===uid)alert('Lecture non synchronisée. Vous pourrez réessayer.');}}
  };
- const root=$('share-account');if(root){root.querySelector('[data-alert-panel]')?.remove();const panel=el('section','');panel.dataset.alertPanel='1';panel.className='demo-note';panel.style.marginTop='16px';panel.append(el('h3','Notifications et historique'+(unread?' ('+unread+' non lue(s))':'')));if(shareMessageError)panel.append(el('p','Historique indisponible. Actualisez la page.'));else if(!history.length)panel.append(el('p','Aucun nouveau message enregistré depuis la mise à jour.'));for(const n of history){const item=el('article','');item.style.cssText='border-top:1px solid #d5e0e9;padding:12px 0';const title=n.actor==='actionnaire'?(n.status==='Annulé'?'Déclaration annulée':'Déclaration transmise'):n.status==='À corriger'?'Correction demandée':n.status==='Annulé'?'Dossier annulé':n.status==='Documents officiels envoyés'?'Documents officiels disponibles':n.status==='Validé'?'Dossier validé':n.payOK?'Paiement confirmé':'Vérification administrative';item.append(el('strong',(!n.readAt&&n.actor==='administration'?'● ':'')+title+' — '+n.branch),el('small',' · '+displayTimestamp(n.at)),el('p',n.reason||'Statut enregistré : '+n.status),btn(n.status==='Documents officiels envoyés'?'Consulter les documents':'Voir la souscription',()=>void jump(n)));panel.append(item);}root.append(panel);}
+ const root=$('share-account');
+ if(root){
+  root.querySelector('[data-alert-panel]')?.remove();
+  renderEmailVerification(root,uid);
+  const panel=el('section','');panel.dataset.alertPanel='1';panel.className='demo-note';panel.style.marginTop='16px';
+  panel.append(el('h3','Notifications et historique'+(unread?' ('+unread+' non lue(s))':'')));
+  const tabs=el('div','');tabs.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';
+  for(const [key,label] of [['inbox','Réception'],['archive','Archives'],['trash','Corbeille']]){
+   const b=btn(label+' ('+history.filter(n=>boxOf(n)===key).length+')',()=>{shareMailbox=key;renderShareAlerts(records);});
+   b.setAttribute('aria-pressed',String(shareMailbox===key));
+   if(shareMailbox===key)b.style.cssText='background:#245e9e;color:white';
+   tabs.append(b);
+  }
+  panel.append(tabs);
+  const visible=history.filter(n=>boxOf(n)===shareMailbox);
+  if(shareMessageError)panel.append(el('p','Historique indisponible. Actualisez la page.'));
+  else if(!visible.length)panel.append(el('p',shareMailbox==='inbox'?'Votre boîte de réception est vide.':shareMailbox==='archive'?'Aucun message archivé.':'La corbeille est vide.'));
+  const change=async(n,box)=>{if(activeUid!==uid||auth.currentUser?.uid!==uid)return;try{await setShareMessageMailbox(uid,n.id,box);}catch(e){if(activeUid===uid)alert(e.message||'Rangement impossible. Réessayez.');}};
+  for(const n of visible){
+   const fresh=n.actor==='administration'&&!n.readAt;
+   const item=el('article','');item.style.cssText='margin:10px 0;border:1px solid '+(fresh?'#a9c8ef':'#d5e0e9')+';border-radius:8px;padding:12px;background:'+(fresh?'#e6f0ff':'#fff')+';color:#24364b';
+   const title=n.actor==='actionnaire'?(n.status==='Annulé'?'Déclaration annulée':'Déclaration transmise'):n.status==='À corriger'?'Correction demandée':n.status==='Annulé'?'Dossier annulé':n.status==='Documents officiels envoyés'?'Documents officiels disponibles':n.status==='Validé'?'Dossier validé':n.payOK?'Paiement confirmé':'Vérification administrative';
+   const heading=el(fresh?'strong':'span',title+' — '+n.branch);heading.style.cssText=fresh?'color:#174a83;font-weight:700':'font-weight:400';
+   const state=el('small',fresh?' · Non lu':n.actor==='administration'?' · Lu ✓':' · Envoyé');state.style.color=fresh?'#245e9e':'#586779';
+   item.append(heading,state,el('small',' · '+displayTimestamp(n.at)),el('p',n.reason||'Statut enregistré : '+n.status));
+   const actions=el('div','');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
+   actions.append(btn(n.status==='Documents officiels envoyés'?'Consulter les documents':'Voir la souscription',()=>void jump(n)));
+   if(fresh){actions.append(btn('Marquer comme lu',async()=>{if(activeUid!==uid)return;try{await markShareMessageRead(uid,n.id);}catch(e){if(activeUid===uid)alert('Lecture non synchronisée. Réessayez.');}}));}
+   else{
+    if(shareMailbox==='inbox')actions.append(btn('Archiver',()=>void change(n,'archive')));
+    else actions.append(btn('Restaurer dans la réception',()=>void change(n,'inbox')));
+    if(shareMailbox!=='trash')actions.append(btn('Supprimer',()=>{if(confirm('Déplacer ce message dans la corbeille ? Le dossier et le journal administratif restent conservés.'))void change(n,'trash');}));
+   }
+   item.append(actions);panel.append(item);
+  }
+  root.append(panel);
+ }
  document.querySelector('[data-alert-link]')?.remove();const dash=$('registration-progress');if(dash&&unread){const b=btn('🔔 '+unread+' notification(s) de la SRPGE',()=>show('account'));b.dataset.alertLink='1';b.style.cssText='background:#245e9e;color:white;border-radius:8px;padding:10px;margin-top:8px';dash.before(b);}
 }
 function shareAvailable(ignoreId=editing?.id){
@@ -277,7 +337,7 @@ function setLogin() {
 
 function clearSession() {
  closeRegisterPreview();
- stopShareMessages?.();stopShareMessages=undefined;shareMessages=[];shareMessageError=false;
+ stopShareMessages?.();stopShareMessages=undefined;shareMessages=[];shareMessageError=false;shareMailbox='inbox';verificationBusy=false;verificationNotice='';
  identityTask++;identityPreparing=false;identityPrepared=null;preparingAttachments.clear();if(!ADMIN)$('identity-file').disabled=false;
  if(!ADMIN){document.querySelector('[data-alert-link]')?.remove();$('nav').querySelector('[data-alert-count]')?.remove();$('nav').querySelector('button[data-page="account"]')?.setAttribute('aria-label','Profil');}
  stopRecords?.();
@@ -431,7 +491,11 @@ $('loginform').onsubmit = async event => {
  loginFeedback('');
  try {
   const authenticate = register ? createUserWithEmailAndPassword : signInWithEmailAndPassword;
-  await authenticate(auth, email, password);
+  const credential=await authenticate(auth, email, password);
+  if(register){
+   try{await sendEmailVerification(credential.user);if(auth.currentUser?.uid===credential.user.uid){verificationNotice='Lien de vérification envoyé. Consultez votre messagerie.';renderShareAlerts(records);}}
+   catch(e){if(auth.currentUser?.uid===credential.user.uid){verificationNotice='Compte créé. Renvoyez le lien de vérification depuis votre profil.';renderShareAlerts(records);}}
+  }
   $('loginpass').value = '';if($('confirm-password'))$('confirm-password').value='';
  } catch (error) {
   $('loginerror').textContent = ['auth/invalid-credential','auth/wrong-password','auth/user-not-found'].includes(error.code)
