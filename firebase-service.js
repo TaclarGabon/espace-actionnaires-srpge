@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, connectAuthEmulator,
-  createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged
+  createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut, onAuthStateChanged
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, query, where,
@@ -28,7 +28,7 @@ if (emulator) {
   connectStorageEmulator(storage, '127.0.0.1', 9199);
 }
 
-export { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged };
+export { createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut, onAuthStateChanged };
 const users = uid => doc(db, 'srpge_users', uid);
 const dossiers = collection(db, 'dossiers');
 const dossiersFor = uid => query(dossiers, adminPage
@@ -185,6 +185,18 @@ export async function markShareMessageRead(uid,id){
  if(adminPage||auth.currentUser?.uid!==uid)throw Error('Session non autorisée.');
  const pointer=doc(db,'srpge_messages',uid,'items',id);
  await runTransaction(db,async tx=>{const snap=await tx.get(pointer);if(snap.exists()&&snap.data().readAt==null)tx.update(pointer,{readAt:serverTimestamp()});});
+}
+
+export async function setShareMessageMailbox(uid,id,mailbox){
+ if(adminPage||auth.currentUser?.uid!==uid||!['inbox','archive','trash'].includes(mailbox))throw Error('Action non autorisée.');
+ const pointer=doc(db,'srpge_messages',uid,'items',id);
+ await runTransaction(db,async tx=>{
+  const snap=await tx.get(pointer);
+  if(!snap.exists())throw Error('Message indisponible.');
+  const m=snap.data();
+  if(m.actor==='administration'&&m.readAt==null)throw Error('Marquez ce message comme lu avant de le ranger.');
+  if((m.mailbox||'inbox')!==mailbox)tx.update(pointer,{mailbox});
+ });
 }
 
 export async function saveRecord(uid, record, previous) {
