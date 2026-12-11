@@ -51,8 +51,8 @@ try {
  await assertFails(writeOwner(ref(a,'unregistered'),draft));
  assert.equal((await getDocs(collection(adm,'srpge_users'))).size,0);
  const expiry=Timestamp.fromDate(new Date('2099-12-31T00:00:00Z')),fileId='00000000-0000-4000-8000-000000000001';
- const validID={type:'passport',number:'TEST-INSCRIPTION',expiry,fileId};
- const profileComplete={...profile,registrationComplete:true,identityExpiresAt:expiry};
+ const validID={type:'passport',number:'TEST-INSCRIPTION',expiry,fileId,issuer:'GA'};
+ const profileComplete={...profile,registrationComplete:true,identityExpiresAt:expiry,identityIssuer:'GA'};
  const registration=writeBatch(a);
  registration.set(reg,profileComplete);
  registration.set(ident,validID);
@@ -139,6 +139,25 @@ try {
  await assertFails(setDoc(identity(a),{...validID,fileId:'../wrong'}));
  await assertFails(setDoc(identity(a),{...validID,expiry:Timestamp.fromDate(new Date('2098-01-01T00:00:00Z'))}));
  await assertSucceeds(setDoc(identity(a),{...validID,type:'cni',number:'TEST-CNI-002'}));
+ // Politique SRPGE : document gabonais obligatoire, date passée autorisée.
+ await assertFails(setDoc(ident,{...validID,issuer:'FR'}));
+ const {issuer:omittedIssuer,...withoutIssuer}=validID;
+ await assertFails(setDoc(ident,withoutIssuer));
+ await assertFails(setDoc(reg,{...profileComplete,identityIssuer:'FR'}));
+ const expired=Timestamp.fromDate(new Date('2001-01-01T00:00:00Z'));
+ for(const type of ['passport','cni']){
+  const batch=writeBatch(a);
+  batch.set(reg,{...profileComplete,identityExpiresAt:expired});
+  batch.set(ident,{...validID,type,expiry:expired});
+  await assertSucceeds(batch.commit());
+  const id='expired-'+type;
+  await assertSucceeds(writeOwner(ref(a,id),draft));
+  await assertSucceeds(deleteDoc(ref(a,id)));
+ }
+ const restore=writeBatch(a);restore.set(reg,profileComplete);restore.set(ident,validID);
+ await assertSucceeds(restore.commit());
+ console.log('OK : passeport et CNI gabonais expirés acceptés ; pays étranger et absence de déclaration refusés.');
+
  await assertFails(setDoc(reg,{...profileComplete,identityExpiresAt:Timestamp.fromMillis(0)}));
  await assertSucceeds(writeOwner(ref(a,'deleteDraft'),draft));
  await assertFails(deleteDoc(ref(b,'deleteDraft')));
