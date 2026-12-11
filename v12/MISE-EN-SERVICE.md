@@ -25,3 +25,6 @@ Les nouveaux événements de dossier sont historisés dans srpge_messages/{uid}/
 
 ## Terminologie
 Actions SRPGE affectées aux projets, jamais « actions de filiale » ; plafond global de 40 par actionnaire. La souscription existante correspond à un engagement antérieur ; la nouvelle à un nouvel engagement. Les documents officiels doivent être établis et signés par la SRPGE.
+
+## Pièce d’identité gabonaise
+Passeport ou CNI délivré(e) par le Gabon, expiré(e) ou non. La date d’expiration reste renseignée et informative ; elle ne bloque plus le dossier. Le pays émetteur est confirmé explicitement par l’actionnaire (issuer GA). L’administration vérifie l’origine et l’authenticité sur la copie ; la déclaration ne prouve pas la nationalité. Les anciens profils sans ce champ doivent confirmer leur pièce et réenregistrer leur profil ; aucune origine n’est attribuée automatiquement, aucune pièce ou souscription n’est supprimée. Les éventuelles exigences ultérieures du notaire restent distinctes. En recette, uniquement des documents fictifs.
