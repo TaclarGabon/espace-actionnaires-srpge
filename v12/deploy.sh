@@ -6,9 +6,15 @@ cd "$ROOT"
 [[ -z "$(git status --porcelain)" ]] || { echo 'Dépôt modifié : arrêt.'; exit 1; }
 case "$(git branch --show-current)" in
  v1.2-recette) PROJECT=srpge-actionnaires; CHANNEL=recette; APP=1:515589931184:web:9c5547f099eff67ed03b75;;
+ v1.2-recette-messagerie)
+  [[ "${1:-}" == --messagerie ]] || { echo 'Branche de travail : utiliser uniquement --messagerie'; exit 1; }
+  PROJECT=srpge-actionnaires; CHANNEL=recette; APP=1:515589931184:web:9c5547f099eff67ed03b75;;
  v1.2-production) PROJECT=srpge-production; CHANNEL=live; APP=1:1019384454792:web:d768e368e94aff5b7c093d;;
  *) echo 'Branche V1.2 requise'; exit 1;;
 esac
+if [[ "${1:-}" == --messagerie ]]; then
+ [[ "$(git branch --show-current)" == v1.2-recette-messagerie && "$PROJECT" == srpge-actionnaires ]] || { echo 'Correctif messagerie réservé à la branche de travail Recette.'; exit 1; }
+fi
 for bin in git node npm java python3 gcloud; do command -v "$bin" >/dev/null || { echo "Commande manquante : $bin"; exit 1; }; done
 if command -v firebase >/dev/null; then CLI=(firebase); else CLI=(npx --yes firebase-tools); fi
 WORK="$(mktemp -d)"
@@ -31,7 +37,7 @@ json.dump(config,open(dest,"w"))
 PY
 cp firestore.rules "$WORK/firestore.rules"
 # Correctif d'interface après migration : aucune publication de règles, aucune migration.
-if [[ "${1:-}" == --hosting-only ]]; then
+if [[ "${1:-}" == --hosting-only || "${1:-}" == --messagerie ]]; then
  [[ "$CHANNEL" == recette ]] || { echo 'Ce mode est réservé à la Recette.'; exit 1; }
  python3 - "$PROJECT" <<'PY'
 import sys,json,urllib.request,subprocess
@@ -42,7 +48,12 @@ with urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":
 if not marker.get("fields",{}).get("ready",{}).get("booleanValue",False):
     sys.exit("Migration non confirmée : arrêt sans publication.")
 PY
- echo "Correctif Hosting Recette uniquement ; aucune modification des règles ou données."
+ if [[ "${1:-}" == --messagerie ]]; then
+  echo "Publication Recette : règles Firestore puis interface. Aucune migration, aucune modification SMTP ou des dossiers."
+  (cd "$WORK"; "${CLI[@]}" deploy --only firestore:rules --project "$PROJECT" --non-interactive)
+ else
+  echo "Correctif Hosting Recette uniquement ; aucune modification des règles ou données."
+ fi
  (cd "$WORK"; "${CLI[@]}" hosting:channel:deploy recette --project "$PROJECT" --expires 30d --non-interactive)
  exit 0
 fi
