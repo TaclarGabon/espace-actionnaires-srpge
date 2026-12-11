@@ -246,58 +246,39 @@ service cloud.firestore {
     }
 
 
-    // Quotas cumulés : la migration doit être terminée avant toute variation de solde.
-    function contributes(d) {
-      return d != null && !(d.status in ['Brouillon','Annulé']);
-    }
-    function qtyFor(d, project) {
-      return contributes(d) && d.branch == project ? d.qty : 0;
+    // Plafond GLOBAL : 40 actions SRPGE par UID, tous projets confondus.
+    function activeQty(d) {
+      return d == null || d.status in ['Brouillon','Annulé'] ? 0 : d.qty;
     }
     function quotaChanges(before, after) {
-      return contributes(before) != contributes(after)
-        || (contributes(before) && contributes(after)
-            && (before.qty != after.qty || before.branch != after.branch));
+      return activeQty(before) != activeQty(after);
     }
     function quotaLinked(id, after) {
       let q = getAfter(/databases/$(database)/documents/srpge_quota/$(after.uid)).data;
       return q.dossierId == id && q.dossierVersion == after.version;
     }
-    function quotaValue(old, next, before, after, project) {
-      let n = next.get(project,0);
-      let prior = old.get(project,0);
-      return n is int && n >= 0
-        && n == prior - qtyFor(before,project) + qtyFor(after,project)
-        && (n <= 40 || n <= prior);
-    }
-    function quotaTotals(old, next, before, after) {
-      let p = before == null ? after.branch : before.branch;
-      let q = after.branch;
-      return next.diff(old).affectedKeys().hasOnly([p,q])
-        && quotaValue(old,next,before,after,p)
-        && (p == q || quotaValue(old,next,before,after,q));
-    }
     function validQuota(uid, old, q) {
       let path = /databases/$(database)/documents/dossiers/$(q.dossierId);
       let before = exists(path) ? get(path).data : null;
       let after = getAfter(path).data;
-      return get(/databases/$(database)/documents/srpge_config/quota_v12).data.ready == true
-        && q.keys().hasOnly(['totals','dossierId','dossierVersion'])
-        && q.totals is map && after.uid == uid
+      return get(/databases/$(database)/documents/srpge_config/quota_global_v12).data.ready == true
+        && q.keys().hasOnly(['total','dossierId','dossierVersion'])
+        && q.total is int && q.total >= 0
+        && after.uid == uid
         && (before == null ? after.version == 1 : (before.uid == uid && after.version == before.version + 1))
         && q.dossierVersion == after.version
         && quotaChanges(before,after)
-        && quotaTotals(old,q.totals,before,after);
+        && q.total == old - activeQty(before) + activeQty(after)
+        && (q.total <= 40 || q.total < old);
     }
     match /srpge_quota/{uid} {
       allow get: if own(uid) || admin();
-      allow create: if (own(uid) || admin()) && validQuota(uid,{},request.resource.data);
-      allow update: if (own(uid) || admin()) && validQuota(uid,resource.data.totals,request.resource.data);
+      allow create: if (own(uid) || admin()) && validQuota(uid,0,request.resource.data);
+      allow update: if (own(uid) || admin()) && validQuota(uid,resource.data.total,request.resource.data);
     }
     function finalQuotaOK(after) {
       let q = getAfter(/databases/$(database)/documents/srpge_quota/$(after.uid)).data;
-      return get(/databases/$(database)/documents/srpge_config/quota_v12).data.ready == true
-        && q.totals.get(after.branch,0) >= after.qty
-        && q.totals.get(after.branch,0) <= 40;
+      return q.total >= after.qty && q.total <= 40;
     }
     function messageLinked(id, after) {
       let m = getAfter(/databases/$(database)/documents/srpge_messages/$(after.uid)/items/$(id + '_' + string(after.version))).data;
