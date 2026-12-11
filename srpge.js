@@ -116,7 +116,7 @@ function dossierFinal(r){return r.status==='Documents officiels envoyés'&&!!r.s
 function dossierPaid(r){return r.payOK&&r.qty>0&&r.paid===r.qty*100000;}
 function personState(profile,rows){
  const active=rows.filter(r=>!['Brouillon','Annulé'].includes(r.status));
- if(profile.registrationComplete!==true||!validExpiry(expiryDate(profile.identityExpiresAt)))return {key:'incomplete',label:'Profil / pièce d’identité à compléter ou renouveler',color:'orange'};
+ if(profile.registrationComplete!==true||profile.identityIssuer!=='GA'||!validExpiry(expiryDate(profile.identityExpiresAt)))return {key:'incomplete',label:'Profil / pièce gabonaise à compléter ou confirmer',color:'orange'};
  if(!active.length)return {key:'registered',label:'Inscription complète — sans souscription active',color:'gray'};
  if(active.every(r=>dossierFinal(r)&&dossierPaid(r)))return {key:'current',label:'À jour — toutes les souscriptions finalisées et payées',color:'green'};
  if(active.some(r=>r.status==='À corriger'||missingItems(r).length>0))return {key:'processing',label:'Complément ou régularisation requis',color:'orange'};
@@ -173,7 +173,7 @@ function validShareQuantity(r){return Number.isSafeInteger(r.qty)&&r.qty>=1&&r.q
 
 function updateShareJourney(){
  if(ADMIN)return;const node=$('share-journey');if(!node)return;node.replaceChildren();
- const own=records.filter(r=>r.uid===activeUid),p=personState({registrationComplete:registrationComplete(),identityExpiresAt:savedProfile?.identityExpiresAt},own);
+ const own=records.filter(r=>r.uid===activeUid),p=personState({registrationComplete:registrationComplete(),identityIssuer:savedProfile?.identityIssuer,identityExpiresAt:savedProfile?.identityExpiresAt},own);
  const title=personStatusLabel(p);node.append(title);
  const active=own.filter(r=>!['Brouillon','Annulé'].includes(r.status));node.append(el('p',active.length+' souscription(s) active(s) · '+active.filter(dossierFinal).length+' finalisée(s).'));
 }
@@ -258,7 +258,7 @@ function clearSession() {
   $(id).replaceChildren();
  }
  for (const key of profileFields) $(key).value = '';
- savedIdentity=null;if(!ADMIN){$('identity-type').value='';$('identity-number').value='';$('identity-expiry').value='';$('identity-file').value='';updateIdentityLabel();identityCopyStatus();}
+ savedIdentity=null;if(!ADMIN){$('identity-type').value='';$('identity-number').value='';$('identity-expiry').value='';$('identity-gabon').checked=false;$('identity-file').value='';updateIdentityLabel();identityCopyStatus();}
  $('subform').reset();
  $('welcome').textContent = '';
  refreshProfileBadge();
@@ -267,16 +267,17 @@ function clearSession() {
 let savedIdentity=null,identityPrepared=null,identityTask=0,identityPreparing=false;
 function identityLabel(type){return type==='passport'?'Numéro de passeport':type==='cni'?'Numéro de la carte nationale d’identité':'Numéro de la pièce d’identité';}
 function expiryDate(value){return value?.toDate?value.toDate().toISOString().slice(0,10):typeof value==='string'?value:'';}
-function validExpiry(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;const dt=new Date(value+'T00:00:00Z');return !Number.isNaN(dt.getTime())&&dt.toISOString().slice(0,10)===value&&value>=new Date().toISOString().slice(0,10);}
-function validIdentity(value){return !!value&&['passport','cni'].includes(value.type)&&typeof value.number==='string'&&value.number.length>=1&&value.number.length<=64&&value.number.trim()===value.number&&!/[\x00-\x1f\x7f]/.test(value.number)&&validExpiry(expiryDate(value.expiry))&&(value.file instanceof File||/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.fileId||''));}
-function identityFromForm(){const type=$('identity-type').value,number=$('identity-number').value.trim(),expiry=$('identity-expiry').value,raw=$('identity-file').files[0]||null,file=identityPrepared?.raw===raw?identityPrepared.file:null;const same=savedIdentity?.type===type&&savedIdentity?.number===number&&expiryDate(savedIdentity?.expiry)===expiry;return {type,number,expiry,file,fileId:same?savedIdentity?.fileId||'':''};}
-function sameSavedIdentity(){const current=identityFromForm();return !!savedIdentity&&!current.file&&current.type===savedIdentity.type&&current.number===savedIdentity.number&&current.expiry===expiryDate(savedIdentity.expiry)&&current.fileId===savedIdentity.fileId;}
+function validExpiry(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;const dt=new Date(value+'T00:00:00Z');return !Number.isNaN(dt.getTime())&&dt.toISOString().slice(0,10)===value;}
+function validIdentity(value){return !!value&&value.issuer==='GA'&&['passport','cni'].includes(value.type)&&typeof value.number==='string'&&value.number.length>=1&&value.number.length<=64&&value.number.trim()===value.number&&!/[\x00-\x1f\x7f]/.test(value.number)&&validExpiry(expiryDate(value.expiry))&&(value.file instanceof File||/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.fileId||''));}
+function identityFromForm(){const type=$('identity-type').value,number=$('identity-number').value.trim(),expiry=$('identity-expiry').value,raw=$('identity-file').files[0]||null,file=identityPrepared?.raw===raw?identityPrepared.file:null;const same=savedIdentity?.type===type&&savedIdentity?.number===number&&expiryDate(savedIdentity?.expiry)===expiry;return {type,number,expiry,issuer:$('identity-gabon').checked?'GA':'',file,fileId:same?savedIdentity?.fileId||'':''};}
+function sameSavedIdentity(){const current=identityFromForm();return !!savedIdentity&&!current.file&&current.issuer===savedIdentity.issuer&&current.type===savedIdentity.type&&current.number===savedIdentity.number&&current.expiry===expiryDate(savedIdentity.expiry)&&current.fileId===savedIdentity.fileId;}
 function updateIdentityLabel(){if(ADMIN)return;const type=$('identity-type').value;$('identity-number-label').textContent=identityLabel(type);$('identity-number').disabled=!type;$('identity-number').required=!!type;}
 function identityCopyStatus(){if(ADMIN)return;const node=$('identity-copy-status'),current=identityFromForm();node.replaceChildren();if(current.file){node.append(el('p','Nouvelle copie sélectionnée — enregistrez votre dossier.'));return;}if(current.fileId){node.append(el('p','Copie enregistrée'),btn('Voir ma pièce d’identité',()=>view({uid:activeUid,category:'identity',id:current.fileId,name:'piece-identite'})));}else node.append(el('p','Joignez la copie correspondant aux informations renseignées.'));}
 if(!ADMIN){
  const input=$('identity-file');input.accept=FILE_ACCEPT;
  const feedback=el('p','');feedback.setAttribute('role','status');input.after(feedback);
- $('identity-type').addEventListener('change',()=>{identityTask++;identityPreparing=false;identityPrepared=null;input.disabled=false;feedback.textContent='';$('identity-number').value='';$('identity-expiry').value='';input.value='';updateIdentityLabel();refreshProfileBadge();});
+ $('identity-type').addEventListener('change',()=>{identityTask++;identityPreparing=false;identityPrepared=null;input.disabled=false;feedback.textContent='';$('identity-number').value='';$('identity-expiry').value='';$('identity-gabon').checked=false;input.value='';updateIdentityLabel();refreshProfileBadge();});
+ $('identity-gabon').addEventListener('change',refreshProfileBadge);
  for(const id of ['identity-number','identity-expiry'])$(id).addEventListener(id==='identity-number'?'input':'change',refreshProfileBadge);
  input.addEventListener('change',async()=>{
   const token=++identityTask,raw=input.files[0],uid=activeUid;identityPrepared=null;identityPreparing=!!raw;input.disabled=!!raw;feedback.textContent=raw?'Contrôle de la copie…':'';
@@ -289,7 +290,7 @@ if(!ADMIN){
 }
 const profileFields = ['firstname','lastname','birth','address','city','country','phone','email','fullname'];
 const profileNav = !ADMIN ? document.querySelector('#app nav button[data-page="profile"]') : null;
-function registrationComplete(){return !!savedProfile&&savedProfile.registrationComplete===true&&validProfile(savedProfile)&&validIdentity(savedIdentity)&&validExpiry(expiryDate(savedProfile.identityExpiresAt));}
+function registrationComplete(){return !!savedProfile&&savedProfile.registrationComplete===true&&savedProfile.identityIssuer==='GA'&&validProfile(savedProfile)&&validIdentity(savedIdentity)&&validExpiry(expiryDate(savedProfile.identityExpiresAt));}
 function requireCompleteProfile(){
  if(ADMIN)return true;
  const same=registrationComplete()&&profileFields.filter(k=>k!=='fullname').every(k=>$(k).value.trim()===savedProfile[k])&&sameSavedIdentity();
@@ -441,7 +442,7 @@ onAuthStateChanged(auth, async user => {
   if (session !== current) return;
   for (const key of profileFields) $(key).value = saved?.[key] || '';
   $('email').value = user.email;
-  savedProfile=saved||null;savedIdentity=identity;$('identity-type').value=identity?.type||'';$('identity-number').value=identity?.number||'';$('identity-expiry').value=expiryDate(identity?.expiry);$('identity-file').value='';updateIdentityLabel();refreshProfileBadge();
+  savedProfile=saved||null;savedIdentity=identity;$('identity-gabon').checked=identity?.issuer==='GA';$('identity-type').value=identity?.type||'';$('identity-number').value=identity?.number||'';$('identity-expiry').value=expiryDate(identity?.expiry);$('identity-file').value='';updateIdentityLabel();refreshProfileBadge();
   $('welcome').textContent = saved?.fullname ? 'Bienvenue, ' + saved.fullname : 'Bienvenue';
   activate();
  } catch (error) {
@@ -476,13 +477,13 @@ async function saveProfile() {
  if(identityPreparing)return alert('Attendez la fin du contrôle de la copie.');
  const data = profile(),identity=identityFromForm();
  if (!validProfile(data)) return alert('Complétez toutes les coordonnées.');
- if(!validIdentity(identity))return alert('Renseignez le type, le numéro, la date d’expiration non échue et la copie correspondante. Joignez une copie lisible et en cours de validité.');
+ if(!validIdentity(identity))return alert('Confirmez que la pièce est gabonaise, renseignez son type, son numéro, sa date d’expiration et joignez sa copie lisible. Une pièce expirée est acceptée.');
  if (!activeUid || saving) return;
  const uid = activeUid;
  saving = true;
  try {
   const saved=await saveProfileData(uid, data, identity);
-  if (activeUid === uid) {savedProfile={...data,registrationComplete:true,identityExpiresAt:saved.expiry};savedIdentity=saved;$('identity-file').value='';refreshProfileBadge(); shareIdentity();updateShareJourney();renderShareAlerts(records); $('share-profile-saved').hidden=false;}
+  if (activeUid === uid) {savedProfile={...data,registrationComplete:true,identityExpiresAt:saved.expiry,identityIssuer:'GA'};savedIdentity=saved;$('identity-file').value='';refreshProfileBadge(); shareIdentity();updateShareJourney();renderShareAlerts(records); $('share-profile-saved').hidden=false;}
  } catch (error) {
   alert('Enregistrement impossible : ' + error.message);
  } finally {
@@ -781,7 +782,7 @@ function identityViewer(uid){
  const button=btn('Consulter la pièce d’identité',async()=>{
   if(button.dataset.visible==='yes'){result.textContent='Pièce d’identité : masquée.';button.dataset.visible='no';button.textContent='Consulter la pièce d’identité';return;}
   const sessionUid=activeUid;button.disabled=true;
-  try{const id=await loadIdentity(uid);if(!box.isConnected||activeUid!==sessionUid)return;result.replaceChildren();if(id?.number){result.append(el('span',identityLabel(id.type)+' : '+id.number),el('br',''),el('span','Expiration : '+displayDate(expiryDate(id.expiry))+' — '+(validIdentity(id)?'date non échue, copie à vérifier':'pièce à compléter ou renouveler')));if(id.fileId)result.append(el('br',''),btn('Ouvrir la copie',()=>view({uid,category:'identity',id:id.fileId,name:'piece-identite'})));}else result.textContent='Pièce d’identité non renseignée.';button.dataset.visible='yes';button.textContent='Masquer la pièce';}
+  try{const id=await loadIdentity(uid);if(!box.isConnected||activeUid!==sessionUid)return;result.replaceChildren();if(id?.number){result.append(el('span',identityLabel(id.type)+' : '+id.number),el('br',''),el('span','Expiration : '+displayDate(expiryDate(id.expiry))+' — '+(validIdentity(id)?(expiryDate(id.expiry)<new Date().toISOString().slice(0,10)?'pièce expirée (acceptée), origine gabonaise à contrôler':'origine gabonaise déclarée, copie à contrôler'):'origine gabonaise à confirmer ou pièce à compléter')));if(id.fileId)result.append(el('br',''),btn('Ouvrir la copie',()=>view({uid,category:'identity',id:id.fileId,name:'piece-identite'})));}else result.textContent='Pièce d’identité non renseignée.';button.dataset.visible='yes';button.textContent='Masquer la pièce';}
   catch(e){if(box.isConnected&&activeUid===sessionUid)result.textContent='Consultation indisponible.';}finally{button.disabled=false;}
  });box.append(result,button);return box;
 }
@@ -836,7 +837,7 @@ function render(){
  for(let g of $('reviews').querySelectorAll('details')){if(g._groupKey!==undefined){if(g.open)expandedGroups.add(g._groupKey);else expandedGroups.delete(g._groupKey)}if(g._record){if(g.open)expandedSubs.add(g._record);else expandedSubs.delete(g._record)}}
  $('items').replaceChildren();$('reviews').replaceChildren();$('stats').replaceChildren();
  let active=records.filter(r=>!['Brouillon','Annulé'].includes(r.status));
- let stats=[['Inscrits — profils complets',allProfiles.filter(p=>p.registrationComplete===true&&validExpiry(expiryDate(p.identityExpiresAt))).length],['Souscripteurs actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
+ let stats=[['Inscrits — profils complets',allProfiles.filter(p=>p.registrationComplete===true&&p.identityIssuer==='GA'&&validExpiry(expiryDate(p.identityExpiresAt))).length],['Souscripteurs actifs',new Set(active.map(r=>r.uid)).size],['Dossiers transmis',active.length],['En attente / à corriger',active.filter(r=>!r.sentAt).length],['Documents officiels envoyés',active.filter(r=>r.sentAt).length],['Actions déclarées',fmt(active.reduce((a,r)=>a+r.qty,0))],['Montant souscrit',money(active.reduce((a,r)=>a+r.qty*100000,0))],['Paiements confirmés',money(active.reduce((a,r)=>a+(r.payOK?r.paid:0),0))],['Reste sur montants confirmés',money(active.reduce((a,r)=>a+Math.max(0,r.qty*100000-(r.payOK?r.paid:0)),0))]];
  for(let [label,v] of stats){let tile=el('div','');tile.className='stat-tile';tile.append(el('small',label),el('strong',v));$('stats').append(tile)}
  let own=records.filter(r=>r.uid===activeUid).sort(compareSubscriptionDate);if(!ADMIN){updateShareCap();renderShareDashboard(own);renderOwnSummary(own);}if(!own.length)$('items').append(el('p','Aucune souscription enregistrée.'));
  for(const r of own.filter(r=>r.status!=='Annulé')){if(ADMIN)break;const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;$('items').append(d);}if(!ADMIN){const cancelled=own.filter(r=>r.status==='Annulé');if(cancelled.length){const archive=accordion('Dossiers annulés ('+cancelled.length+')');archive.className='sub';for(const r of cancelled){const d=shareRecord(r,expandedOwn,true);d._ownRecord=r.id;archive.append(d);}$('items').append(archive);}$('officialDocs').replaceChildren();for(const r of own.filter(r=>r.sentAt)){const heading=el('h3',r.branch);heading.dataset.alertDossier=r.id;$('officialDocs').append(heading,attestCard(r))}renderShareAlerts(own);$('reviews').replaceChildren();$('stats').replaceChildren();return;}
@@ -875,7 +876,7 @@ function render(){
  const remember=()=>adminEdits.set(r.id,{version:r.version,doc:doc.checked,bank:bank.checked,reason:reason.value});
  doc.onchange=bank.onchange=reason.oninput=remember;
  const suggest=btn('Proposer un message de correction',()=>{if(reason.value.trim()&&!confirm('Remplacer le message actuellement saisi ?'))return;reason.value=suggestedCorrection(r);remember();});const returnBtn=btn('Renvoyer le dossier pour correction',async()=>{if(!reason.value.trim())return alert('Indiquez les éléments à compléter.');if(r.sentAt&&!confirm('Cette correction retirera les documents officiels déjà transmis. Continuer ?'))return;await commit({...r,reason:reason.value.trim(),confirmation:'partial',status:'À corriger',docOK:doc.checked&&r.proof.length>0,payOK:bank.checked,sentAt:null,official:[]},r)});a.append(suggest,reason,returnBtn);
- const confirmBtn=btn('Confirmer un dossier complet',async()=>{if(r.status==='À corriger')return alert('Attendez la retransmission du dossier corrigé par l’actionnaire.');if(missingItems(r).length)return alert('Compléments nécessaires : '+missingItems(r).join(' ; ')+'. Renvoyez le dossier pour correction.');if(!doc.checked||!bank.checked||!r.proof.length)return alert('Le bulletin signé, la conformité des pièces et l’encaissement vérifié sont nécessaires.');if(r.confirmation!=='total'){try{const id=await loadIdentity(r.uid);if(!validIdentity(id))return alert('Pièce d’identité manquante ou expirée. Demandez sa régularisation.');const blob=await downloadAttachment({uid:r.uid,category:'identity',id:id.fileId});if(!attachmentMime(new Uint8Array(await blob.slice(0,12).arrayBuffer())))return alert('Copie de pièce d’identité illisible. Demandez sa régularisation.');}catch(e){return alert('Impossible de vérifier la disponibilité de la pièce d’identité. Consultez le profil et demandez une copie valide.');}if(!confirm('Avez-vous contrôlé la pièce d’identité en cours de validité et rapproché le paiement avec les documents bancaires ?'))return;}await commit({...r,docOK:true,payOK:true,confirmation:'total',reason:'',status:r.sentAt?r.status:'Validé'},r)});a.append(confirmBtn);
+ const confirmBtn=btn('Confirmer un dossier complet',async()=>{if(r.status==='À corriger')return alert('Attendez la retransmission du dossier corrigé par l’actionnaire.');if(missingItems(r).length)return alert('Compléments nécessaires : '+missingItems(r).join(' ; ')+'. Renvoyez le dossier pour correction.');if(!doc.checked||!bank.checked||!r.proof.length)return alert('Le bulletin signé, la conformité des pièces et l’encaissement vérifié sont nécessaires.');if(r.confirmation!=='total'){try{const id=await loadIdentity(r.uid);if(!validIdentity(id))return alert('Pièce gabonaise manquante ou origine gabonaise non confirmée. Demandez un complément.');const blob=await downloadAttachment({uid:r.uid,category:'identity',id:id.fileId});if(!attachmentMime(new Uint8Array(await blob.slice(0,12).arrayBuffer())))return alert('Copie de pièce d’identité illisible. Demandez sa régularisation.');}catch(e){return alert('Impossible de vérifier la disponibilité de la pièce d’identité. Consultez le profil et demandez une copie gabonaise lisible.');}if(!confirm('Avez-vous contrôlé l’origine gabonaise et l’authenticité de la pièce (expirée ou non), et rapproché le paiement avec les documents bancaires ?'))return;}await commit({...r,docOK:true,payOK:true,confirmation:'total',reason:'',status:r.sentAt?r.status:'Validé'},r)});a.append(confirmBtn);
  const guide=()=>{a.querySelector('[data-admin-guide]')?.remove();if(dossierFinal(r))return;let target,msg;if(r.status==='À corriger'){target=returnBtn;msg='Attendez la retransmission ; renvoyez seulement si le message doit être précisé.';}else if(missingItems(r).length){target=reason;msg='Indiquez les compléments, puis renvoyez le dossier pour correction.';}else if(r.confirmation==='total'){return;}else if(!doc.checked){target=docLab;msg='Contrôlez les pièces puis cochez leur conformité.';}else if(!bank.checked){target=bankLab;msg='Vérifiez l’encaissement bancaire puis cochez la confirmation.';}else{target=confirmBtn;msg='Les deux contrôles sont cochés : confirmez le dossier complet (le bouton enregistre aussi les contrôles).';}const n=actionHint(msg);n.dataset.adminGuide='1';target.before(n);};doc.addEventListener('change',guide);bank.addEventListener('change',guide);guide();
  if(r.confirmation==='total'&&r.docOK&&r.payOK){
  a.append(el('h3','Documents officiels SRPGE'));
