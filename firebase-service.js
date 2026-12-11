@@ -187,6 +187,18 @@ export async function markShareMessageRead(uid,id){
  await runTransaction(db,async tx=>{const snap=await tx.get(pointer);if(snap.exists()&&snap.data().readAt==null)tx.update(pointer,{readAt:serverTimestamp()});});
 }
 
+export async function setShareMessageMailbox(uid,id,mailbox){
+ if(adminPage||auth.currentUser?.uid!==uid||!['inbox','archive','trash'].includes(mailbox))throw Error('Action non autorisée.');
+ const pointer=doc(db,'srpge_messages',uid,'items',id);
+ await runTransaction(db,async tx=>{
+  const snap=await tx.get(pointer);
+  if(!snap.exists())throw Error('Message indisponible.');
+  const m=snap.data();
+  if(m.actor==='administration'&&m.readAt==null)throw Error('Marquez ce message comme lu avant de le ranger.');
+  if((m.mailbox||'inbox')!==mailbox)tx.update(pointer,{mailbox});
+ });
+}
+
 export async function saveRecord(uid, record, previous) {
   const pointer = previous ? doc(dossiers, previous.id) : doc(dossiers);
   const owner = previous?.uid ?? uid;
