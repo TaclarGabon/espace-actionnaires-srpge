@@ -42,16 +42,15 @@ def snapshot():
         if status in ('Brouillon','Annulé'):continue
         project=f['branch']['stringValue'];qty=int(f['qty']['integerValue'])
         if qty<0 or not project:raise RuntimeError('Dossier incohérent : vérification manuelle requise')
-        m=totals.setdefault(uid,{})
-        m[project]=m.get(project,0)+qty
+        totals[uid]=totals.get(uid,0)+qty
     return totals
 def patch(path,fields):
     req(base+'/'+path,'PATCH',{'fields':fields})
 def marker():
-    return (req(base+'/srpge_config/quota_v12',missing=True) or {}).get('fields',{}).get('ready',{}).get('booleanValue',False)
+    return (req(base+'/srpge_config/quota_global_v12',missing=True) or {}).get('fields',{}).get('ready',{}).get('booleanValue',False)
 totals=snapshot()
-excess=[v for m in totals.values() for v in m.values() if v>40]
-print(f'{a.project}: {len(totals)} compteurs actionnaires ; {len(excess)} couples actionnaire/projet au-dessus de 40.')
+excess=[v for v in totals.values() if v>40]
+print(f'{a.project}: {len(totals)} compteurs actionnaires ; {len(excess)} actionnaires au-dessus de 40 (tous projets confondus).')
 print('Les anciens dépassements restent enregistrés ; aucune suppression ni réduction automatique.')
 if not a.apply:
     print('Mode lecture seule. Rien ne sera modifié.')
@@ -59,15 +58,15 @@ if not a.apply:
 verify_rules()
 if marker():raise RuntimeError('Migration déjà activée : arrêt sans écrasement.')
 if input('Confirmer la migration V1.2 du projet '+a.project+' (tapez MIGRER) : ')!='MIGRER':raise SystemExit(1)
-patch('srpge_config/quota_v12',{'ready':{'booleanValue':False}})
+patch('srpge_config/quota_global_v12',{'ready':{'booleanValue':False}})
 # Les règles V1.2 empêchent désormais tout changement du nombre d’actions tant que ready=false.
 totals=snapshot()
 # Ne pas réinitialiser de quotas déjà actifs. En reprise d'une migration non terminée, vérifier les documents existants.
 existing={d['name'].rsplit('/',1)[1] for d in docs('srpge_quota')}
 for uid in sorted(existing|set(totals)):
-    m=totals.get(uid,{})
-    patch('srpge_quota/'+urllib.parse.quote(uid,safe=''),{'totals':{'mapValue':{'fields':{k:{'integerValue':str(v)} for k,v in m.items()}}},'dossierId':{'stringValue':'migration'},'dossierVersion':{'integerValue':'0'}})
+    total=totals.get(uid,0)
+    patch('srpge_quota/'+urllib.parse.quote(uid,safe=''),{'total':{'integerValue':str(total)},'dossierId':{'stringValue':'migration'},'dossierVersion':{'integerValue':'0'}})
 if snapshot()!=totals:raise RuntimeError('Données modifiées pendant la migration ; reste bloqué, ne pas activer.')
 verify_rules()
-patch('srpge_config/quota_v12',{'ready':{'booleanValue':True}})
+patch('srpge_config/quota_global_v12',{'ready':{'booleanValue':True}})
 print('Compteurs initialisés. Les dossiers, pièces, comptes et journaux existants sont conservés.')
