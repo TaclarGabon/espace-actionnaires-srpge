@@ -1,7 +1,7 @@
 import {
  auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut, onAuthStateChanged,
  watchActivity, openActivity, touchActivity, watchAdmin, loadProfile, loadIdentity, saveProfileData, deleteDraft, watchRecords, loadRecords, decodeRecord, saveRecord,
- downloadAttachment, prepareAttachment, FILE_ACCEPT, watchShareMessages, markShareMessageRead, setShareMessageMailbox, loadShareMessages, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
+ downloadAttachment, prepareAttachment, FILE_ACCEPT, watchShareMessages, markShareMessageRead, setShareMessageMailbox, loadShareMessages, loadMailDelivery, loadProfiles, loadAdminEvents, watchAdminEvents, watchProfiles
 } from './firebase-service.js';
 
 
@@ -833,14 +833,32 @@ function fillAudit(node,record){
  if(a.last)node.append(el('p','Dernière intervention administrative : '+auditText(a.last)+' · '+({annulation:'annulation',correction:'correction',validation:'validation',envoi:'envoi',verification:'vérifications'}[a.last.action]||a.last.action)));
 }
 function auditBlock(r){const node=el('div','');node.dataset.auditId=r.id;node.className='demo-note';fillAudit(node,r);return node;}
+function mailDeliveryStatus(delivery,available){
+ if(!available)return {label:'E-mail : état indisponible',color:'#9a4d08'};
+ if(!delivery)return {label:'E-mail : aucune tentative enregistrée',color:'#586779'};
+ if(delivery.state==='accepted')return {label:'E-mail : accepté par Hostinger (réception non garantie)',color:'#176b44'};
+ if(delivery.state==='sending')return {label:'E-mail : envoi engagé — vérifier si le statut persiste',color:'#9a4d08'};
+ if(delivery.state==='uncertain')return {label:'E-mail : résultat incertain — contrôle requis avant tout nouvel envoi',color:'#a12727'};
+ return {label:'E-mail : état inconnu — contrôle requis',color:'#9a4d08'};
+}
 function adminMessageHistory(r){
  const root=el('details','');root.append(el('summary','Historique des échanges avec l’actionnaire'));
  const content=el('div','');content.className='demo-note';root.append(content);
  root.ontoggle=async()=>{if(!root.open||!root.isConnected)return;const uid=activeUid;content.replaceChildren(el('p','Chargement…'));try{
-  const messages=await loadShareMessages(r.uid,r.id);
+  const [messages,delivery]=await Promise.all([loadShareMessages(r.uid,r.id),loadMailDelivery(r.id).then(items=>({available:true,items}),()=>({available:false,items:[]}))]);
+  const mailById=new Map(delivery.items.filter(m=>m.uid===r.uid&&m.dossierId===r.id).map(m=>[m.id,m]));
   if(!root.isConnected||activeUid!==uid||!ADMIN)return;
   content.replaceChildren();if(!messages.length)content.append(el('p','Aucun échange historisé depuis la mise à jour.'));
-  for(const m of messages.sort((a,b)=>a.version-b.version)){const item=el('article','');item.style.cssText='border-top:1px solid #d5e0e9;padding:9px 0';item.append(el('strong',(m.actor==='administration'?'Administration':'Actionnaire')+' — '+m.status),el('p',displayTimestamp(m.at)),el('p',m.reason||'Statut enregistré.'),el('small',m.actor==='administration'?(m.readAt?'Lu le '+displayTimestamp(m.readAt):'Non lu'):'Transmission enregistrée'));content.append(item);}
+  for(const m of messages.sort((a,b)=>b.version-a.version)){
+   const item=el('article','');item.style.cssText='border-top:1px solid #d5e0e9;padding:9px 0';
+   item.append(el('strong',(m.actor==='administration'?'Administration':'Actionnaire')+' — '+m.status),el('p',displayTimestamp(m.at)),el('p',m.reason||'Statut enregistré.'),el('small',m.actor==='administration'?(m.readAt?'Lu le '+displayTimestamp(m.readAt):'Non lu'):'Transmission enregistrée'));
+   if(m.actor==='administration'){
+    const mail=mailById.get(m.id),status=mailDeliveryStatus(mail,delivery.available);
+    const line=el('p',status.label);line.style.cssText='font-weight:600;color:'+status.color;item.append(line);
+    if(mail?.updatedAt||mail?.createdAt)item.append(el('small','Dernière trace SMTP : '+displayTimestamp(mail.updatedAt||mail.createdAt)));
+   }
+   content.append(item);
+  }
  }catch(e){if(root.isConnected&&activeUid===uid)content.replaceChildren(el('p','Historique indisponible. Réessayez.'));}};
  return root;
 }
