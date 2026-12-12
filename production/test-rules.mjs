@@ -289,6 +289,8 @@ try {
  await assertFails(setDoc(msg(a,'owner','quota30',1),{readAt:null},{merge:true}));
  // SMTP outbox: application administrators can read, no client can write.
  await env.withSecurityRulesDisabled(async c=>{
+  // The quota tests above clear Firestore, including admin fixtures. Restore the test administrator only.
+  await setDoc(doc(c.firestore(),'admins','adminA'),{role:'admin',name:'Administrateur A'});
   await setDoc(doc(c.firestore(),'srpge_mail_outbox','mail-status-test'),{uid:'owner',dossierId:'quota30',version:1,state:'accepted'});
  });
  const outbox=db=>doc(db,'srpge_mail_outbox','mail-status-test');
