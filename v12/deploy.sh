@@ -37,7 +37,7 @@ json.dump(config,open(dest,"w"))
 PY
 cp firestore.rules "$WORK/firestore.rules"
 # Correctif d'interface après migration : aucune publication de règles, aucune migration.
-if [[ "${1:-}" == --hosting-only || "${1:-}" == --messagerie ]]; then
+if [[ "${1:-}" == --hosting-only || "${1:-}" == --messagerie || "${1:-}" == --suivi-mail ]]; then
  [[ "$CHANNEL" == recette ]] || { echo 'Ce mode est réservé à la Recette.'; exit 1; }
  python3 - "$PROJECT" <<'PY'
 import sys,json,urllib.request,subprocess
@@ -48,6 +48,13 @@ with urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":
 if not marker.get("fields",{}).get("ready",{}).get("booleanValue",False):
     sys.exit("Migration non confirmée : arrêt sans publication.")
 PY
+ if [[ "${1:-}" == --suivi-mail ]]; then
+  [[ "$(git branch --show-current)" == v1.2-recette ]] || { echo "Branche Recette requise."; exit 1; }
+  echo "Publication du suivi SMTP en Recette : aucune migration ni modification du service d’envoi."
+  (cd "$WORK"; "${CLI[@]}" deploy --only firestore:rules,hosting --project "$PROJECT" --non-interactive)
+  echo "SUIVI SMTP RECETTE DEPLOYE (lien permanent)"
+  exit 0
+ fi
  if [[ "${1:-}" == --messagerie ]]; then
   echo "Publication Recette : règles Firestore puis interface. Aucune migration, aucune modification SMTP ou des dossiers."
   (cd "$WORK"; "${CLI[@]}" deploy --only firestore:rules --project "$PROJECT" --non-interactive)
