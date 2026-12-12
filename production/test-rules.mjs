@@ -287,6 +287,21 @@ try {
  await assertFails(setDoc(msg(a,'owner','quota30',1),{reason:'Faux message'},{merge:true}));
  await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{readAt:serverTimestamp()},{merge:true}));
  await assertFails(setDoc(msg(a,'owner','quota30',1),{readAt:null},{merge:true}));
+ // SMTP outbox: application administrators can read, no client can write.
+ await env.withSecurityRulesDisabled(async c=>{
+  await setDoc(doc(c.firestore(),'srpge_mail_outbox','mail-status-test'),{uid:'owner',dossierId:'quota30',version:1,state:'accepted'});
+ });
+ const outbox=db=>doc(db,'srpge_mail_outbox','mail-status-test');
+ await assertSucceeds(getDoc(outbox(adm)));
+ await assertSucceeds(getDocs(query(collection(adm,'srpge_mail_outbox'),where('dossierId','==','quota30'))));
+ await assertFails(getDoc(outbox(a)));
+ await assertFails(getDoc(outbox(b)));
+ await assertFails(getDoc(outbox(env.unauthenticatedContext().firestore())));
+ await assertFails(setDoc(outbox(adm),{state:'sending'},{merge:true}));
+ await assertFails(setDoc(doc(adm,'srpge_mail_outbox','fake-send'),{state:'accepted'}));
+ await assertFails(deleteDoc(outbox(adm)));
+ await assertFails(setDoc(outbox(a),{state:'accepted'},{merge:true}));
+ await assertFails(getDoc(outbox(env.authenticatedContext('adminA',{email_verified:false,email:'a@example.test'}).firestore())));
  // Personal mailbox: archive, trash and restore without altering audit data.
  await assertSucceeds(setDoc(msg(a,'owner','quota30',1),{mailbox:'archive'},{merge:true}));
  await assertFails(setDoc(msg(b,'owner','quota30',1),{mailbox:'trash'},{merge:true}));
