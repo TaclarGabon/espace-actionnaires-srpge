@@ -10,7 +10,7 @@ const enabled=defineString("SRPGE_MAIL_ENABLED",{default:"false"});
 const testRecipient=defineString("SRPGE_MAIL_TEST_RECIPIENT",{default:""});
 const smtpPassword=defineSecret("SRPGE_SMTP_PASSWORD");
 const project=app.options.projectId||process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT;
-const origins={"srpge-production":"https://srpge-production.web.app","srpge-actionnaires":"https://srpge-actionnaires--recette-14kq3yda.web.app"};
+const origins={"srpge-production":"https://srpge-production.web.app","srpge-actionnaires":"https://srpge-actionnaires.web.app"};
 const sender="contact@srpge.ga";
 const region=defineString("SRPGE_MAIL_REGION",{default:"europe-west9"});
 exports.sendShareholderEmail=onDocumentCreated({
@@ -38,7 +38,14 @@ exports.sendShareholderEmail=onDocumentCreated({
  });
  if(!claimed)return;
  const link=origins[project]+"/";
- const subject=(project==="srpge-actionnaires"?"[RECETTE] ":"")+"SRPGE — Nouveau message dans votre espace";
+ // Only fixed notification labels; no names, amounts, documents or correction details in email.
+ const label=m.status==="Documents officiels envoyés"?"Vos documents officiels sont disponibles":
+  m.status==="À corriger"?"Votre dossier nécessite un complément":
+  m.status==="Annulé"?"Votre dossier a été annulé":
+  m.status==="Validé"?"Votre dossier a été validé":
+  m.payOK===true?"Votre paiement a été confirmé":
+  "Nouveau message dans votre espace";
+ const subject=(project==="srpge-actionnaires"?"[RECETTE] ":"")+"SRPGE — "+label;
  const body="Bonjour,\n\nUne nouvelle information concernant votre dossier est disponible dans votre espace SRPGE. Connectez-vous et consultez la rubrique Profil, puis la notification correspondante.\n\n"+link+"\n\nPour votre confidentialité, les messages détaillés et pièces officielles restent dans votre espace sécurisé.\n\nL’administration SRPGE";
  try{
   const transport=nodemailer.createTransport({host:"smtp.hostinger.com",port:465,secure:true,auth:{user:sender,pass:password},tls:{minVersion:"TLSv1.2"},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:30000});
