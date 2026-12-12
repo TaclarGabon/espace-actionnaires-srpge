@@ -54,6 +54,13 @@ service cloud.firestore {
         && (request.resource.data.endedAt == null || request.resource.data.endedAt == request.time);
     }
 
+    // SMTP metadata is visible only to authorized application administrators.
+    // Cloud Functions uses the Admin SDK; no client may alter delivery records.
+    match /srpge_mail_outbox/{messageId} {
+      allow get, list: if admin();
+      allow create, update, delete: if false;
+    }
+
     match /admin_events/{eventId} {
 
       function auditKind(before, after) {
